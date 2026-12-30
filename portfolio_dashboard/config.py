@@ -1,0 +1,101 @@
+"""Loads config.toml and secrets from .env."""
+from __future__ import annotations
+
+import os
+import shutil
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+CACHE_DIR = DATA_DIR / "cache"
+OUTPUT_DIR = ROOT / "output"
+LOG_DIR = ROOT / "logs"
+CONFIG_FILE = ROOT / "config.toml"
+CONFIG_EXAMPLE = ROOT / "config.example.toml"
+
+
+@dataclass
+class Settings:
+    t212_key: str | None
+    t212_secret: str | None
+    t212_env: str
+    recipients: list[str]
+    sender: str
+    smtp_host: str
+    smtp_port: int
+    smtp_password: str | None
+    attach_dashboard: bool
+    benchmark: str
+    benchmark_name: str
+    lookback_years: int
+    risk_free_rate: float
+    factor_region: str
+    benchmarks: dict[str, str] = field(default_factory=dict)
+    symbol_overrides: dict[str, str] = field(default_factory=dict)
+    spending_overrides: dict[str, str] = field(default_factory=dict)
+    rebalance: dict[str, dict] = field(default_factory=dict)
+    rebalance_groups: dict[str, dict] = field(default_factory=dict)
+    etf_lookthrough: dict[str, dict[str, float]] = field(default_factory=dict)
+    candidates: dict[str, dict] = field(default_factory=dict)
+
+
+# Funds the optimiser may use besides your holdings and the benchmarks (EUR listings on Xetra).
+DEFAULT_CANDIDATES = {
+    "MSCI World Value factor": {"symbol": "IS3S.DE", "group": "Factor"},
+    "MSCI World Quality factor": {"symbol": "IS3Q.DE", "group": "Factor"},
+    "MSCI World Momentum factor": {"symbol": "IS3R.DE", "group": "Factor"},
+    "MSCI World Minimum Volatility": {"symbol": "IQQ0.DE", "group": "Factor"},
+    "MSCI USA Small Cap Value": {"symbol": "ZPRV.DE", "group": "Factor"},
+    "MSCI Europe Small Cap Value": {"symbol": "ZPRX.DE", "group": "Factor"},
+    "Euro government bonds": {"symbol": "EUNH.DE", "group": "Bonds"},
+    "Global aggregate bonds (EUR hedged)": {"symbol": "EUNA.DE", "group": "Bonds"},
+    "Gold (Xetra-Gold)": {"symbol": "4GLD.DE", "group": "Gold"},
+}
+
+
+def ensure_local_files() -> None:
+    """Create what a fresh clone doesn't have: data folders and a config.toml copied from the example."""
+    for d in (DATA_DIR, CACHE_DIR, OUTPUT_DIR, LOG_DIR):
+        d.mkdir(parents=True, exist_ok=True)
+    if not CONFIG_FILE.exists():
+        shutil.copyfile(CONFIG_EXAMPLE, CONFIG_FILE)
+
+
+def load_settings() -> Settings:
+    ensure_local_files()
+    load_dotenv(ROOT / ".env")
+    with open(CONFIG_FILE, "rb") as f:
+        cfg = tomllib.load(f)
+
+    t212 = cfg.get("trading212", {})
+    email = cfg.get("email", {})
+    analysis = cfg.get("analysis", {})
+    return Settings(
+        t212_key=os.getenv("TRADING_212_API_KEY"),
+        t212_secret=os.getenv("TRADING_212_API_SECRET"),
+        t212_env=t212.get("environment", "live"),
+        recipients=email.get("recipients", []),
+        sender=email.get("sender", ""),
+        smtp_host=email.get("smtp_host", "smtp.gmail.com"),
+        smtp_port=int(email.get("smtp_port", 587)),
+        smtp_password=(os.getenv("GMAIL_APP_PASSWORD") or "").replace(" ", "") or None,
+        attach_dashboard=bool(email.get("attach_dashboard", True)),
+        benchmark=analysis.get("benchmark", "IWDA.AS"),
+        benchmark_name=analysis.get("benchmark_name", "MSCI World"),
+        lookback_years=int(analysis.get("lookback_years", 3)),
+        risk_free_rate=float(analysis.get("risk_free_rate", 0.02)),
+        factor_region=analysis.get("factor_region", "Developed"),
+        benchmarks={analysis.get("benchmark_name", "MSCI World"): analysis.get("benchmark", "IWDA.AS"),
+                    **(analysis.get("benchmarks") or {})},
+        symbol_overrides=cfg.get("symbols", {}) or {},
+        spending_overrides=(cfg.get("spending", {}) or {}).get("merchants", {}) or {},
+        rebalance=cfg.get("rebalance", {}) or {},
+        rebalance_groups=cfg.get("rebalance_groups", {}) or {},
+        etf_lookthrough=cfg.get("etf_lookthrough", {}) or {},
+        candidates={k: (v if isinstance(v, dict) else {"symbol": v, "group": "Other"})
+                    for k, v in ((analysis.get("candidates") or DEFAULT_CANDIDATES).items())},
+    )

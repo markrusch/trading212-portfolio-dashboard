@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portfolio Dashboard</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232445c8'/%3E%3Cpath d='M7 22l6-6 4 3 7-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='11' r='3' fill='%23f2be3a'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap">
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
+<style>/*__CSS__*/</style>
+</head>
+<body>
+<!--__BOOT__-->
+<header class="top">
+  <div class="top-inner">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+        <rect width="32" height="32" rx="9" fill="var(--brand)"/>
+        <path d="M7 22l6-6 4 3 7-8" stroke="var(--brand-ink)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="24" cy="11" r="3" fill="var(--gold)"/>
+      </svg>
+      <div style="min-width:0">
+        <div class="brand-title">Portfolio</div>
+        <div class="brand-sub" id="status-line">Loading…</div>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button class="search-btn" id="search-btn" title="Search holdings, pages and actions (Ctrl K)" aria-label="Search holdings, pages and actions">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <span class="grow">Jump to…</span><kbd id="kbd-k">Ctrl K</kbd>
+      </button>
+      <button class="btn ghost ag-head-btn" id="agent-btn" title="Ask the research agent (A)" aria-label="Open the research agent">
+        <span class="ag-ai">AI</span><span class="ag-btn-l">Ask</span><i class="ag-btn-dot" aria-hidden="true"></i>
+      </button>
+      <label class="select" title="Benchmark used across the dashboard">
+        <span>vs</span><select id="bench-select" aria-label="Benchmark"></select>
+      </label>
+      <button class="btn ghost icon" id="privacy-btn" title="Blur amounts (H)" aria-label="Blur amounts" aria-pressed="false"></button>
+      <button class="btn ghost icon" id="theme-btn" title="Theme (light / dark / auto)" aria-label="Toggle theme"></button>
+      <button class="btn ghost" id="auto-btn" title="Refresh automatically every 15 minutes while open">Auto</button>
+      <button class="btn primary" id="refresh-btn" title="Fetch the latest data from Trading 212 and the markets (R)">
+        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span id="refresh-label">Refresh</span>
+      </button>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs" aria-label="Sections">
+    <span class="ind" id="tab-ind" aria-hidden="true"></span>
+    <a href="#overview" data-tab="overview">Overview</a>
+    <a href="#holdings" data-tab="holdings">Holdings</a>
+    <a href="#performance" data-tab="performance">Performance</a>
+    <a href="#risk" data-tab="risk">Risk</a>
+    <a href="#factors" data-tab="factors">Factors</a>
+    <a href="#quant" data-tab="quant">Quant</a>
+    <a href="#agent" data-tab="agent">Agent</a>
+    <a href="#countries" data-tab="countries">Countries</a>
+    <a href="#savings" data-tab="savings">Savings</a>
+    <a href="#activity" data-tab="activity">Activity</a>
+    <a href="#ideas" data-tab="ideas">Ideas</a>
+    <a href="#method" data-tab="method">Method</a>
+  </nav>
+  <div class="progress" id="progress"><div class="bar"></div></div>
+</header>
+<div class="banner" id="banner" hidden></div>
+<main class="wrap" id="main">
+  <section class="tab" data-tab="overview"></section>
+  <section class="tab" data-tab="holdings"></section>
+  <section class="tab" data-tab="performance"></section>
+  <section class="tab" data-tab="risk"></section>
+  <section class="tab" data-tab="factors"></section>
+  <section class="tab" data-tab="quant"></section>
+  <section class="tab" data-tab="agent"></section>
+  <section class="tab" data-tab="countries"></section>
+  <section class="tab" data-tab="savings"></section>
+  <section class="tab" data-tab="activity"></section>
+  <section class="tab" data-tab="ideas"></section>
+  <section class="tab" data-tab="method"></section>
+  <div class="empty" id="empty" hidden>
+    <div class="spinner"></div>
+    <div id="empty-text">Preparing your dashboard…</div>
+  </div>
+</main>
+<div class="scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true">
+  <button class="btn ghost icon drawer-close" id="drawer-close" aria-label="Close">✕</button>
+  <div id="drawer-body"></div>
+</aside>
+<div id="modal-root"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>/*__JS__*/</script>
+</body>
+</html>

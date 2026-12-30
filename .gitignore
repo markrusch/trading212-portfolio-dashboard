@@ -1,0 +1,23 @@
+# Private: credentials, your settings and everything derived from your account
+.env
+.env.*
+!.env.example
+config.toml
+data/
+output/
+logs/
+*.log
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Tools
+.claude/
+.playwright-mcp/
+.idea/
+.vscode/
+.DS_Store

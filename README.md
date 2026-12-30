@@ -1,0 +1,93 @@
+# Portfolio Dashboard for Trading 212
+
+[![Tests](https://github.com/markrusch/trading212-portfolio-dashboard/actions/workflows/tests.yml/badge.svg)](https://github.com/markrusch/trading212-portfolio-dashboard/actions/workflows/tests.yml)
+[![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2445c8)](requirements.txt)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-2445c8)](LICENSE)
+
+A self-hosted dashboard that shows retail investors what they own, how it has really performed and where the risk sits. It connects to a Trading 212 account through the official API and runs on your own computer. It cannot place trades.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+  <img alt="Overview page: account value over time, returns, profit and loss, cash and income" src="docs/images/overview.png">
+</picture>
+
+<sub>All screenshots show the built-in demo account, which is fictional.</sub>
+
+## Try it without an account
+
+You need Python 3.11 or newer and an internet connection for market data.
+
+```bash
+git clone https://github.com/markrusch/trading212-portfolio-dashboard.git
+cd trading212-portfolio-dashboard
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python -m portfolio_dashboard serve --demo
+```
+
+The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes under a minute.
+
+## What it does
+
+| | |
+|---|---|
+| **Real performance** | Rebuilds daily account value from your orders, deposits and dividends. Shows time-weighted and money-weighted returns against six benchmarks. |
+| **Risk** | Value at risk, expected shortfall, drawdowns, volatility, risk contribution per holding, stress tests and a scenario builder. |
+| **Factor analysis** | CAPM, Fama-French and momentum loadings with confidence intervals and return attribution. |
+| **Look-through** | Country, sector and currency exposure underneath your ETFs, with country risk premiums. |
+| **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
+| **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
+| **Daily email** | Optional summary with the full dashboard attached as a single offline HTML file. |
+| **Research agent** | Optional. Asks Claude to research ideas against your portfolio, with a cost limit per question. |
+
+| Performance | Risk |
+|---|---|
+| ![Performance page](docs/images/performance.png) | ![Risk page](docs/images/risk.png) |
+| **Factors** | **Next trades** |
+| ![Factors page](docs/images/factors.png) | ![Quant page with the trade planner](docs/images/quant.png) |
+
+See [docs/features.md](docs/features.md) for every page.
+
+## Connect your account
+
+1. In Trading 212, go to **Settings > API (Beta)** and generate a key with **read permissions only**.
+2. Copy `.env.example` to `.env` and fill in the key and secret.
+3. Run `python -m portfolio_dashboard serve`.
+
+Your settings live in `config.toml`, created on first run. [docs/configuration.md](docs/configuration.md) covers benchmarks, rebalancing targets, the daily email and the research agent.
+
+## Privacy and security
+
+- The server listens on `127.0.0.1` only and refuses cross-site requests. There is no telemetry.
+- Credentials stay in `.env`. Account data stays in `data/`, `output/` and `logs/`. Git ignores all of these, and `config.toml`.
+- Market data requests send the ticker symbols you hold to Yahoo Finance. The page loads its charting library and fonts from jsDelivr and Google Fonts.
+- If you enable the daily email, the report goes through your mail provider. If you enable the research agent, the portfolio data it uses is sent to Anthropic.
+- These files are not encrypted. Anyone with access to your user account can read them.
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Data sources and limits
+
+Prices and fundamentals come from Yahoo Finance through [yfinance](https://github.com/ranaroussi/yfinance), factor returns from the [Kenneth R. French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html), and country risk from [Aswath Damodaran](https://pages.stern.nyu.edu/~adamodar/). Each source has its own terms of use. No market data is included in this repository.
+
+- Free market data can be late, missing or wrong. The Method page lists the problems found in each run.
+- ETF country weights are approximations from built-in index templates, and you can override them.
+- Results from a few years of data are uncertain. Optimiser and projection output is an estimate, not a forecast.
+
+## Development
+
+```bash
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
+The tests use synthetic prices and need no network or credentials. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CHANGELOG.md](CHANGELOG.md).
+
+## Disclaimer
+
+This software is for information and education. It is not investment advice, and its author is not acting as a financial adviser. Check any figure before relying on it. This is an independent project, not affiliated with or endorsed by Trading 212.
+
+## License
+
+[Apache License 2.0](LICENSE)

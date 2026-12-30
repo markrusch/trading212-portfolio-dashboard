@@ -1,0 +1,11 @@
+# Changelog
+
+## 1.0.0 - 2026-12-30
+
+First public release.
+
+- Live local dashboard with twelve pages, and a self-contained HTML snapshot
+- Account history rebuilt from Trading 212 orders, transactions and dividends
+- Risk, factor, look-through and portfolio construction analysis
+- Optional daily email and optional research agent
+- Demo mode with a complete fictional account

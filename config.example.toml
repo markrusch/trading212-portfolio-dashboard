@@ -1,0 +1,79 @@
+# Portfolio dashboard settings. Copied to config.toml on first run; edit that file, not this one.
+# Secrets (API keys, email password) belong in .env, never here.
+
+[trading212]
+environment = "live"          # "live" or "demo" (Trading 212 paper trading)
+
+[email]
+recipients = ["you@example.com"]
+sender = "you@example.com"    # account that sends the report (needs GMAIL_APP_PASSWORD in .env)
+smtp_host = "smtp.gmail.com"
+smtp_port = 587
+attach_dashboard = true       # attach the full interactive dashboard (HTML) to each email
+
+[analysis]
+benchmark = "IWDA.AS"         # Yahoo symbol: iShares Core MSCI World (EUR, Amsterdam)
+benchmark_name = "MSCI World"
+lookback_years = 3            # history used for risk metrics and factor regressions
+risk_free_rate = 0.02         # annual, in account currency
+factor_region = "Developed"   # Ken French factors: "Developed", "US" or "Europe"
+
+# Extra benchmarks you can switch between in the dashboard (name = Yahoo symbol)
+[analysis.benchmarks]
+"MSCI ACWI" = "IUSQ.DE"
+"S&P 500" = "SXR8.DE"
+"MSCI Emerging Markets" = "IS3N.DE"
+"STOXX Europe 600" = "EXSA.DE"
+"EURO STOXX 50" = "SXRT.DE"
+
+# Funds the optimiser may use besides your holdings and the benchmarks (Yahoo symbols).
+# group sets the colour and the universe switch: Factor, Bonds, Gold, Stock or Other.
+[analysis.candidates]
+"MSCI World Value factor" = { symbol = "IS3S.DE", group = "Factor" }
+"MSCI World Quality factor" = { symbol = "IS3Q.DE", group = "Factor" }
+"MSCI World Momentum factor" = { symbol = "IS3R.DE", group = "Factor" }
+"MSCI World Minimum Volatility" = { symbol = "IQQ0.DE", group = "Factor" }
+"MSCI USA Small Cap Value" = { symbol = "ZPRV.DE", group = "Factor" }
+"MSCI Europe Small Cap Value" = { symbol = "ZPRX.DE", group = "Factor" }
+"Euro government bonds" = { symbol = "EUNH.DE", group = "Bonds" }
+"Global aggregate bonds (EUR hedged)" = { symbol = "EUNA.DE", group = "Bonds" }
+"Gold (Xetra-Gold)" = { symbol = "4GLD.DE", group = "Gold" }
+
+# Research agent (Agent tab, live dashboard only). Needs ANTHROPIC_API_KEY in .env. Usage is billed to your key.
+[agent]
+model = "claude-opus-5-5"
+effort = "high"                  # low / medium / high / xhigh / max: depth of reasoning (and cost)
+max_steps = 30                   # max model calls per question
+max_cost_per_turn_usd = 3.0      # the agent is told to wrap up at 80% and stopped at 120% of this
+max_tokens = 32000
+web_search = true                # web search and page reading
+
+# Force a Trading 212 ticker to a Yahoo Finance symbol when automatic matching picks the wrong listing.
+[symbols]
+# "VUAGl_EQ" = "VUAG.L"
+
+# Country weights (percent) for ETFs the built-in templates don't cover. Keys are Trading 212 tickers.
+[etf_lookthrough]
+# "IUSNd_EQ" = { "United States" = 70, "Japan" = 12, "United Kingdom" = 5, "Other" = 13 }
+
+# Force a merchant (case-insensitive part of its name) into a spending bucket.
+# Buckets: Groceries, Eating & drinking out, Holidays & travel, Transport, Clothing, Shopping & home,
+#          Sport & entertainment, Health & personal care, Bills & subscriptions, Other accounts (Revolut etc.), Other
+[spending.merchants]
+# "Corner Cafe" = "Eating & drinking out"
+
+# Rebalancing bands: target weight and allowed range, in % of invested holdings. Keys are Trading 212 tickers.
+# Funds you don't hold yet also need name and symbol (Yahoo). The research agent can edit this section on request;
+# every change is backed up and can be undone on Overview > Trades.
+[rebalance]
+# "IS3Nd_EQ" = { target = 10, low = 8, high = 12 }
+
+# A sleeve of several funds with one target. Suggested buys are capped by the budget.
+# [rebalance_groups.bonds]
+# name = "Bonds"
+# target = 5
+# low = 3
+# high = 7
+# members = ["EUNAd_EQ"]
+# initial_budget_eur = 500
+# monthly_budget_eur = 100
