@@ -92,3 +92,9 @@ def test_agent_can_call_the_tools(world):
     out, err, _ = RT.run_tool("get_pipeline", {})
     assert not err and json.loads(out)["ideas"] == []
     assert RT.run_tool("move_idea", {"id": "x"})[1]
+
+
+def test_fundamental_check_shows_its_numbers():
+    a = {"fundamentals": {"earn_yield": 0.04}, "look_through_quality": {"roe": 0.3}, "your_portfolio_fundamentals": {"earn_yield": 0.1, "roe": 0.2}}
+    assert P._fundamental_detail(a, False) == "P/E 25 against 10 for your holdings; return on equity 30% against 20%"
+    assert "bond" in P._fundamental_detail(a, None)

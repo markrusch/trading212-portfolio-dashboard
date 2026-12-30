@@ -95,6 +95,17 @@ def _position(symbol: str) -> dict:
             "band_high": rule["high"] * 100 if rule and rule.get("high") is not None else None}
 
 
+def _fundamental_detail(a: dict, verdict: bool | None) -> str:
+    if verdict is None:
+        return "no valuation data, for example a bond or commodity fund"
+    mine = a.get("your_portfolio_fundamentals") or {}
+    ey, ey0 = (a.get("fundamentals") or {}).get("earn_yield"), mine.get("earn_yield")
+    roe, roe0 = (a.get("look_through_quality") or {}).get("roe"), mine.get("roe")
+    parts = [f"P/E {1 / ey:.0f} against {1 / ey0:.0f} for your holdings"] if ey and ey0 else []
+    parts += [f"return on equity {roe:.0%} against {roe0:.0%}"] if roe is not None and roe0 else []
+    return "; ".join(parts) or "compared with what you hold"
+
+
 def gather(idea: dict, size_pct: float) -> dict:
     """Run every check for one idea. A check is True, False or None (could not be judged; None never counts as a pass
     for the checks marked as required)."""
@@ -116,8 +127,7 @@ def gather(idea: dict, size_pct: float) -> dict:
     n = int(a["improves_sharpe_under_models"].split("/")[0])
     add("sharpe", "Improves your portfolio", n >= 2, f"better return for its risk in {n} of 3 models at {size_pct:g}%")
     f = a["lenses"]["fundamental"]
-    add("fundamental", "Valuation and quality agree", f, {True: "cheaper or better quality than what you hold", False: "dearer or lower quality than what you hold",
-                                                        None: "no valuation data, for example a bond or commodity fund"}[f], required=f is not None)
+    add("fundamental", "Valuation and quality together beat what you hold", f, _fundamental_detail(a, f), required=f is not None)
     kind = "stock" if a.get("kind") == "stock" else "fund"
     pos = _position(idea["symbol"])
     cap, total = MAX_SIZE[kind], size_pct + (pos["weight"] if kind == "stock" else 0)
