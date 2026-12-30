@@ -589,16 +589,23 @@ def test_strategy(args: dict) -> dict:
     return ST.test_custom(args, CACHE_DIR, load_settings().factor_region)
 
 
+def scout_tools() -> list[dict]:
+    """The scout only reads and saves papers; it cannot test, file ideas or change the dashboard."""
+    from . import desk as DK
+    keep = {"get_portfolio_overview", "get_strategy_lab"}
+    return [t for t in TOOLS if t["name"] in keep] + [DK.DESK_TOOL] + DK.SCOUT_TOOLS
+
+
 def all_tools() -> list[dict]:
-    from . import equity_tools as ET, pipeline as PL, plan_tools as PT
-    return TOOLS + ET.TOOLS + PT.TOOLS + PL.TOOLS
+    from . import desk as DK, equity_tools as ET, pipeline as PL, plan_tools as PT
+    return TOOLS + ET.TOOLS + PT.TOOLS + PL.TOOLS + DK.TOOLS
 
 
 def _validate(name: str, args) -> str | None:
     """Inputs can arrive truncated with eager streaming; check types before running."""
     if not isinstance(args, dict):
         return "input is not an object"
-    spec = next((t for t in all_tools() if t["name"] == name), None)
+    spec = next((t for t in all_tools() + scout_tools() if t["name"] == name), None)
     if not spec:
         return f"unknown tool {name}"
     props = spec["input_schema"]["properties"]
@@ -621,8 +628,8 @@ def run_tool(name: str, args: dict) -> tuple[str, bool, list]:
     if err:
         return json.dumps({"INVALID_INPUT": err}), True, []
     try:
-        from . import equity_tools as ET, pipeline as PL, plan_tools as PT
-        mod = next((m for m in (PT, PL) if any(t["name"] == name for t in m.TOOLS)), None)
+        from . import desk as DK, equity_tools as ET, pipeline as PL, plan_tools as PT
+        mod = next((m for m in (PT, PL, DK) if any(t["name"] == name for t in [*m.TOOLS, *getattr(m, "SCOUT_TOOLS", [])])), None)
         if mod:
             out = mod.run(name, args) or {"error": "no result"}
             return json.dumps(_clean(out), default=str), isinstance(out, dict) and "error" in out and len(out) <= 3, []

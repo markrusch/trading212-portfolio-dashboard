@@ -82,8 +82,34 @@ def _strategy_verdict(name: str) -> dict:
     hit = hit or next((t for t in reversed(ST.read_trials()) if t["name"].lower() == want), None)
     if not hit:
         return {"found": False}
-    return {"found": True, "name": hit["name"], "verdict": hit["verdict"], "alpha": hit["alpha"], "t": hit["t"], "bar_t": round(bar, 2),
+    return {"found": True, "name": hit["name"], "verdict": hit["verdict"], "stage": hit.get("stage"), "alpha": hit["alpha"], "t": hit["t"], "bar_t": round(bar, 2),
             "supported": hit["verdict"] == "supported" and hit["t"] >= bar}
+
+
+def _carries(symbol: str, strategy: str) -> dict | None:
+    """For a strategy from the research desk: does the fund's return over the world index move with the strategy's edge?"""
+    from . import alphatest as AT, marketdata as md, research_tools as RT, strategies as ST
+    from .config import CACHE_DIR
+    row = next((t for t in reversed(ST.read_trials()) if t["name"].lower() == strategy.strip().lower()), None)
+    if not row or not str(row.get("signature", "")).startswith("alphatest:"):
+        return None
+    try:
+        edge = AT.edge_series(json.loads(row["signature"].split(":", 1)[1]), CACHE_DIR)
+        R = RT.report()
+        bench = R["meta"]["benchmark_symbols"][R["meta"]["default_benchmark"]]
+        px = md.download_prices([symbol, bench], 10, adjusted=True)
+        px = md.to_base_currency(px, {s: md._quote(s)[1] or R["meta"]["base"] for s in (symbol, bench)}, R["meta"]["base"], 10)
+        m = px.groupby(px.index.to_period("M")).last().pct_change(fill_method=None)
+        fit = ST.alpha(m[symbol] - m[bench], edge)
+    except Exception as exc:
+        return {"ok": None, "detail": f"could not be checked: {type(exc).__name__}"}
+    if not fit:
+        return {"ok": None, "detail": "less than three years of shared data"}
+    import numpy as np
+    both = (m[symbol] - m[bench]).to_frame("f").join(edge.rename("e"), how="inner").dropna()
+    r = float(np.corrcoef(both["f"], both["e"])[0, 1])
+    t = r * ((len(both) - 2) / max(1 - r * r, 1e-9)) ** 0.5
+    return {"ok": bool(t >= 1.7), "detail": f"correlation {r:.2f} between the fund's return over the index and the strategy's edge, {len(both)} months"}
 
 
 def _position(symbol: str) -> dict:
@@ -118,8 +144,11 @@ def gather(idea: dict, size_pct: float) -> dict:
     if idea["kind"] == "strategy":
         v = _strategy_verdict(idea["strategy"])
         add("strategy", "The strategy survives its tests", bool(v.get("supported")),
-            f"{v['verdict']}, t {v['t']:.1f} against {v['bar_t']:.1f} needed" if v["found"]
-            else "not found in the strategy lab; run test_strategy first and use the same name")
+            f"{'only tested in a perfect world' if v.get('stage') == 'perfect' else v['verdict']}, t {v['t']:.1f} against {v['bar_t']:.1f} needed" if v["found"]
+            else "not found in the strategy lab; run test_topic (real) or test_strategy first and use the same name")
+        c = _carries(idea["symbol"], idea["strategy"])
+        if c:
+            add("carrier", "The fund really follows the strategy", c["ok"], c["detail"])
     a = RT.analyze_security(idea["symbol"], size_pct)
     if "error" in a:
         add("sharpe", "Improves your portfolio", None, a["error"])
@@ -176,7 +205,7 @@ def file_idea(args: dict) -> dict:
                              f"To try again, use move_idea to 'idea' and say what is new.", "id": old["id"]}
         now = _now()
         e = {"id": f"i{int(time.time() * 1000)}{len(ideas) % 10}", "title": title, "kind": kind, "symbol": symbol, "strategy": strategy or None, "stage": "idea", **text,
-             "next_step": str(args.get("next_step") or "Test it.").strip()[:300], "review_on": _review_date(args.get("review_in_days")),
+             "topic_id": str(args.get("topic_id") or "").strip() or None, "next_step": str(args.get("next_step") or "Test it.").strip()[:300], "review_on": _review_date(args.get("review_in_days")),
              "created": now, "updated": now, "evidence": None, "history": [{"at": now, "stage": "idea", "reason": "Filed"}]}
         ideas.append(e)
         _save(ideas)
@@ -273,12 +302,13 @@ TOOLS = [
                     "already there. symbol is one Yahoo symbol: the security itself, or the fund that carries the strategy.",
      "input_schema": {"type": "object", "properties": {
          "title": {"type": "string"}, "kind": {"type": "string", "enum": ["strategy", "security"]}, "symbol": {"type": "string"},
-         "strategy": {"type": "string", "description": "For kind strategy: the strategy lab id or name, or the exact name used in test_strategy; otherwise empty"},
+         "strategy": {"type": "string", "description": "For kind strategy: the strategy lab id or name, or the exact name used in test_strategy or test_topic; otherwise empty"},
          "logic": {"type": "string", "description": "Why the return should exist: the risk being paid for or the mistake being exploited"},
          "other_side": {"type": "string", "description": "Who loses or pays, and why they keep doing it"},
          "counter": {"type": "string", "description": "The strongest argument against the idea"},
          "kill": {"type": "string", "description": "The observation that would prove it wrong. A price fall alone is not one"},
-         "next_step": {"type": "string"}, "review_in_days": {"type": "integer"}},
+         "next_step": {"type": "string"}, "review_in_days": {"type": "integer"},
+         "topic_id": {"type": "string", "description": "The research desk topic this comes from, if any"}},
          "required": ["title", "kind", "symbol", "strategy", "logic", "other_side", "counter", "kill", "next_step", "review_in_days"], "additionalProperties": False}},
     {"name": "move_idea",
      "description": "Move an idea to another stage, or keep its stage and set a new review date (watch, ready, pilot). For watch and ready the "

@@ -191,6 +191,7 @@
       margin: { l: 8, r: 12, t: 8, b: 8 }, paper_bgcolor: 'rgba(0,0,0,0)', plot_bgcolor: 'rgba(0,0,0,0)',
       font: { family: FONT_UI, size: 12, color: t.ink2 },
       xaxis: { ...axis }, yaxis: { ...axis }, showlegend: false,
+      ...(matchMedia('(pointer: coarse)').matches && !extra.geo ? { dragmode: false } : {}), // on a phone, a swipe scrolls the page
       legend: { orientation: 'h', x: 0, y: 1.02, yanchor: 'bottom', font: { color: t.ink2, size: 12 }, bgcolor: 'rgba(0,0,0,0)' },
       hoverlabel: { bgcolor: t.card, bordercolor: t.line, font: { color: t.ink, size: 12.5, family: FONT_UI }, namelength: -1 }, hovermode: 'closest',
     };
@@ -206,7 +207,39 @@
   function plot(id, traces, lay, cfg = {}) {
     const el = typeof id === 'string' ? document.getElementById(id) : id;
     if (!el || !window.Plotly) return;
-    Plotly.react(el, traces, lay, { displayModeBar: false, responsive: true, ...cfg });
+    Plotly.react(el, traces, lay, { displayModeBar: false, responsive: true, scrollZoom: false, ...cfg });
+    zoomControls(el);
+  }
+  // Dragging over a chart zooms in. Show how to get back, and give the map buttons instead of hijacking the scroll wheel.
+  function zoomControls(el) {
+    const full = el._fullLayout; if (!full || !el.on) return;
+    const geo = !!full.geo && traceIsGeo(el);
+    if (!el._zoomed) { // remember the starting view
+      const home = {};
+      if (geo) { const g = full.geo; Object.assign(home, { 'geo.projection.scale': g.projection.scale, 'geo.projection.rotation.lon': g.projection.rotation.lon, 'geo.center.lon': g.center.lon, 'geo.center.lat': g.center.lat }); }
+      else Object.keys(full).filter(k => /^[xy]axis\d*$/.test(k)).forEach(k => { if (full[k].autorange) home[k + '.autorange'] = true; else home[k + '.range'] = [...full[k].range]; });
+      el._home = home;
+    }
+    if (el._zoomBound) { drawZoom(el, geo); return; }
+    el._zoomBound = true;
+    el.on('plotly_relayout', ev => {
+      if (el._resetting || !Object.keys(ev || {}).some(k => /range|^geo\./.test(k))) return;
+      el._zoomed = !Object.keys(ev).every(k => /autorange|showspikes/.test(k)); drawZoom(el, geo);
+    });
+    drawZoom(el, geo);
+  }
+  const traceIsGeo = el => (el.data || []).some(d => /geo|choropleth/.test(d.type));
+  function drawZoom(el, geo) {
+    let z = el.querySelector(':scope > .zoom'); if (!z) { z = document.createElement('div'); z.className = 'zoom'; el.appendChild(z); }
+    z.innerHTML = `${geo ? '<button data-z="in" aria-label="Zoom in">+</button><button data-z="out" aria-label="Zoom out">−</button>' : ''}${el._zoomed ? '<button data-z="home">Reset zoom</button>' : ''}`;
+    z.onclick = async e => {
+      const b = e.target.closest('button'); if (!b) return; const a = b.dataset.z; el._resetting = true;
+      try {
+        if (a === 'home') { await Plotly.relayout(el, el._home); el._zoomed = false; }
+        else { const base = el._home['geo.projection.scale'], s = Math.min(base * 12, Math.max(base, el._fullLayout.geo.projection.scale * (a === 'in' ? 1.6 : 1 / 1.6))); if (s <= base * 1.01) await Plotly.relayout(el, el._home); else await Plotly.relayout(el, { 'geo.projection.scale': s }); el._zoomed = s > base * 1.01; }
+      } finally { el._resetting = false; }
+      drawZoom(el, geo);
+    };
   }
   function purge(root) { if (window.Plotly) $$('.js-plotly-plot', root).forEach(el => Plotly.purge(el)); }
 
@@ -365,7 +398,8 @@
       textfont: { size: 12 }, tiling: { pad: 2 }, branchvalues: 'total', pathbar: { visible: false }, root: { color: 'rgba(0,0,0,0)' },
     }], layout({ margin: { l: 0, r: 0, t: 0, b: 0 } }));
     const tree = document.getElementById('ov-tree');
-    tree.on && tree.on('plotly_click', ev => { const p = ev.points && ev.points[0]; if (p) openHolding(p.id); return false; });
+    // a tile opens the holding; returning false stops Plotly from also zooming into it, which left no way back
+    if (tree.on) { tree.removeAllListeners('plotly_treemapclick'); tree.on('plotly_treemapclick', ev => { const p = ev.points && ev.points[0]; if (p) openHolding(p.id); return false; }); }
     $$('.mover', el).forEach(m => {
       m.addEventListener('click', () => openHolding(m.dataset.sym));
       m.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHolding(m.dataset.sym); } });
@@ -1492,7 +1526,7 @@
       : k.startsWith('C:') ? `${esc((D.quant.candidates.find(c => c.key === k) || {}).name || k.slice(2))} <span class="tk">${esc(k.slice(2))}</span>` : esc(shortOf(k)));
     const curW = k => D.series.weights[k] || 0;
     el.innerHTML = `
-      ${LIVE ? card('Research pipeline', '<div id="pl-box"></div>', 'Ideas move forward only on evidence') + '<div class="gap"></div>' : ''}
+      ${LIVE ? card('Research desk', '<div id="dk-box"></div>', 'From paper or hunch to tested idea') + '<div class="gap"></div>' : ''}
       ${strategyLab()}<div class="gap"></div>
       <div class="card" style="margin-bottom:14px"><div class="card-t" style="margin-bottom:6px">Housekeeping for your portfolio</div><p class="note" style="margin:0 0 12px">Checks on risk, overlap, cash and costs in what you hold now. Rules of thumb, not personal advice.</p>
         <ul class="insights recs">${recs.map(r => `<li><span class="badge ${r.lvl}">${{ info: 'i', warn: '!', good: '✓' }[r.lvl]}</span><div><div class="rec-t">${r.title}</div><div>${r.body}</div>${r.preset ? `<button class="btn" data-preset="${r.preset}" style="margin-top:8px">Try it in the portfolio lab ↓</button>` : ''}</div></li>`).join('')}</ul></div>
@@ -1514,7 +1548,7 @@
         annotations: [{ x: st.later_from, yref: 'paper', y: 1, text: st.later_is_publication ? 'published' : 'later half', showarrow: false, xanchor: 'left', xshift: 4, font: { size: 11, color: t.mut } }] }));
     $$('[data-st]', el).forEach(b => b.addEventListener('click', () => { S.strat = b.dataset.st === st?.id ? null : b.dataset.st; const y = scrollY; render(); scrollTo(0, y); }));
     $$('[data-st-ask]', el).forEach(b => b.addEventListener('click', () => agAsk(`Challenge the strategy "${st.name}" in my strategy lab. Read get_strategy_lab, make the strongest case against it (logic, decay since publication, costs, overlap with what I hold), then say whether a pilot makes sense for my portfolio, with which fund, how much, and when to stop.`)));
-    if (LIVE) { drawPipeline(); loadPipeline(); }
+    if (LIVE) { drawDesk(); loadPipeline(); }
     const sn = $('#st-new', el); if (sn) sn.addEventListener('click', () => agAsk(AG_PROMPTS.find(p => p[0] === 'New strategy')[1]));
 
     const update = () => {

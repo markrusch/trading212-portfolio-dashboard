@@ -1,7 +1,8 @@
   // ================================================================== RESEARCH AGENT (chat UI)
   // Inlined into app.js after quant.js. Talks to the local server (/api/agent/*); the API key stays server-side.
   const AG = { thread: store.get('agThread', null), display: [], live: null, running: false, seq: 0, timer: null, status: '', turnCost: 0,
-    threadCost: 0, threads: [], memory: null, journal: null, cfg: null, side: store.get('agSide', 'threads'), draft: '', startedAt: null, step: 0, unseen: false, charts: {}, reports: null };
+    threadCost: 0, threads: [], memory: null, journal: null, cfg: null, side: store.get('agSide', 'threads'), draft: '', startedAt: null, step: 0, unseen: false, charts: {}, reports: null, follow: true, stopping: false, sending: false, offline: false,
+    desk: null, deskTab: store.get('agDeskTab', 'explore'), dkOpen: null };
   const agHeaders = { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' };
   const agGet = async url => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); return r.json(); };
   const agPost = async (url, body) => { const r = await fetch(url, { method: 'POST', headers: agHeaders, body: JSON.stringify(body || {}) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
@@ -75,7 +76,8 @@
     log_research_note: ['Log idea', '✎'], get_strategy_lab: ['Strategy lab', '⚗'], test_strategy: ['Test strategy', '⚗'], get_pipeline: ['Pipeline', '☰'], file_idea: ['File idea', '✎'], move_idea: ['Check idea', '⚖'], memory: ['Memory', '◆'], web_search: ['Web search', '⌕'], web_fetch: ['Read page', '↗'],
     code_execution: ['Filter results', '⚙'], bash_code_execution: ['Filter results', '⚙'], text_editor_code_execution: ['Filter results', '⚙'],
     get_financials: ['Financials', '▤'], dcf_valuation: ['DCF', '≋'], compare_peers: ['Peers', '⇆'], get_analyst_view: ['Analysts', '◉'],
-    plot_price_history: ['Chart', '📈'], plot_fundamentals: ['Chart', '📊'], plot_data: ['Chart', '📊'], save_research_report: ['Report', '▣'] };
+    plot_price_history: ['Chart', '📈'], plot_fundamentals: ['Chart', '📊'], plot_data: ['Chart', '📊'], save_research_report: ['Report', '▣'], search_papers: ['Find papers', '⌕'], save_paper: ['Save paper', '✎'], get_research_desk: ['Research desk', '☰'],
+    plan_topic: ['Test plan', '☰'], test_topic: ['Alpha test', '⚗'], record_topic: ['Conclude', '✎'] };
   const toolArg = (name, inp) => {
     if (!inp) return '';
     if (name === 'memory') return `${inp.command || ''} ${inp.path || inp.old_path || ''}`;
@@ -88,6 +90,7 @@
     if (p.kind === 'thinking') return p.text && p.text.trim() ? `<details class="ag-think"><summary>Reasoning</summary><div>${mdToHtml(p.text)}</div></details>` : '';
     if (p.kind === 'note') return `<div class="ag-note ${p.error ? 'err' : ''}">${esc(p.text)}</div>`;
     if (p.kind === 'file') return '';
+    if (p.kind === 'steer') return `<div class="ag-steer"><b>Your direction</b> ${esc(p.text)}</div>`;
     if (p.kind === 'tool') {
       const [lbl, ic] = TOOL_LABEL[p.name] || [p.name, '•']; const arg = toolArg(p.name, p.input);
       const hits = (p.hits || []).filter(h => /^https:\/\//.test(h.url || '')).map(h => `<a href="${esc(h.url)}" target="_blank" rel="noopener noreferrer">${esc(h.title || h.url)}</a>`).join('');
@@ -103,7 +106,9 @@
     web_search: 'Searching the web', web_fetch: 'Reading a web page', code_execution: 'Filtering search results',
     get_financials: 'Reading financial statements', dcf_valuation: 'Running a DCF valuation', compare_peers: 'Comparing peers',
     get_analyst_view: 'Checking analyst estimates', plot_price_history: 'Drawing a chart', plot_fundamentals: 'Drawing a chart', plot_data: 'Drawing a chart',
-    save_research_report: 'Saving the research report' };
+    save_research_report: 'Saving the research report', search_papers: 'Searching academic papers', save_paper: 'Putting a paper on your desk',
+    get_research_desk: 'Reading your research desk', plan_topic: 'Writing the test plan', test_topic: 'Testing for alpha', record_topic: 'Writing the conclusion',
+    get_pipeline: 'Reading the pipeline', file_idea: 'Filing an idea', move_idea: 'Checking the evidence', test_strategy: 'Testing a strategy', get_strategy_lab: 'Reading the strategy lab' };
   // what a run has done so far, as a short checklist in plain language
   function trailSteps(parts, live) {
     const tools = parts.filter(p => p.kind === 'tool' && !/code_execution/.test(p.name));
@@ -130,6 +135,15 @@
     const ch = tools.filter(p => /^plot_/.test(p.name)); add(ch, '📊', `Drew ${plural(ch.reduce((n, p) => n + ((p.charts || []).length || 1), 0), 'chart')}`);
     add(by('save_research_report'), '▣', 'Saved a research report (Reports panel)');
     const fl = parts.filter(p => p.kind === 'file'); if (fl.length) out.push({ icon: '⇩', text: `Delivered ${plural(fl.length, 'file')}: ${fl.slice(0, 3).map(f => f.name).join(', ')}${fl.length > 3 ? ', …' : ''}`, busy: false });
+    add(by('get_research_desk'), '☰', 'Read your research desk');
+    const sp = by('search_papers'); add(sp, '⌕', `Searched academic papers ${sp.length}×`);
+    const sv = by('save_paper'); add(sv, '✎', `Put ${plural(sv.filter(p => !p.error).length, 'paper')} on your desk`);
+    add(by('plan_topic'), '☰', 'Wrote the test plan');
+    by('test_topic').forEach(p => add([p], '⚗', `Alpha test: ${p.summary || ((p.input || {}).stage === 'real' ? 'real world' : 'perfect world')}`));
+    add(by('test_strategy'), '⚗', 'Tested a strategy');
+    const fi = by('file_idea'); add(fi, '✎', `Filed ${plural(fi.filter(p => !p.error).length, 'idea')} in the pipeline`);
+    by('move_idea').forEach(p => add([p], '⚖', `Pipeline check: ${p.summary || 'running'}`));
+    add(by('record_topic'), '✎', 'Recorded the conclusion');
     const lg = by('log_research_note'); add(lg, '✎', `Logged ${plural(lg.length, 'idea')} in the journal`);
     add(memW, '◆', `Updated its memory (${plural(memW.length, 'edit')})`);
     return out;
@@ -147,7 +161,7 @@
       (sm.securities_tested || []).length ? `tested ${plural(sm.securities_tested.length, 'security', 'securities')}` : null,
       sm.valuations ? plural(sm.valuations, 'valuation') : null, sm.charts ? plural(sm.charts, 'chart') : null,
       sm.web_searches ? plural(sm.web_searches, 'web search', 'web searches') : null, sm.ideas_logged ? `${plural(sm.ideas_logged, 'idea')} logged` : null, sm.ideas_moved ? `${plural(sm.ideas_moved, 'pipeline check')}` : null,
-      sm.reports ? 'report saved' : null, (sm.files || []).length ? plural(sm.files.length, 'file') : null,
+      sm.papers ? `${plural(sm.papers, 'paper')} found` : null, sm.reports ? 'report saved' : null, (sm.files || []).length ? plural(sm.files.length, 'file') : null,
       sm.memory_writes ? 'memory updated' : null, sm.cost_usd != null ? `$${Number(sm.cost_usd).toFixed(2)}` : null].filter(Boolean);
     return `<span class="ag-st ${st[0]}">${st[1]}</span><span class="ag-sumtxt">${esc(bits.join(' · '))}</span>`;
   }
@@ -156,13 +170,13 @@
     const parts = it.parts || [];
     const trailParts = parts.filter(p => p.kind !== 'text');
     const answer = parts.filter(p => p.kind === 'text').map(p => `<div class="ag-text">${mdToHtml(p.text, id => `<div class="ag-fig-wait">Chart appears when the research is finished</div>`)}</div>`).join('');
-    const notes = parts.filter(p => p.kind === 'note').map(partHtml).join('');
+    const notes = parts.filter(p => p.kind === 'note' || p.kind === 'steer').map(partHtml).join('');
     const steps = trailSteps(parts, live);
-    const detail = trailParts.filter(p => p.kind !== 'note').map(partHtml).join('');
+    const detail = trailParts.filter(p => p.kind !== 'note' && p.kind !== 'steer').map(partHtml).join('');
     if (live) {
       const busyTool = [...parts].reverse().find(p => p.kind === 'tool' && p.summary === undefined);
       const lastP = parts[parts.length - 1];
-      const phase = busyTool ? (TOOL_VERB[busyTool.name] || 'Working') : lastP && lastP.kind === 'text' ? 'Writing the answer' : lastP && lastP.kind === 'thinking' ? 'Thinking' : 'Starting';
+      const phase = AG.offline ? 'Connection lost, trying again' : AG.stopping ? 'Stopping' : busyTool ? (TOOL_VERB[busyTool.name] || 'Working') : lastP && lastP.kind === 'text' ? 'Writing the answer' : lastP && lastP.kind === 'thinking' ? 'Thinking' : 'Starting';
       const think = [...parts].reverse().find(p => p.kind === 'thinking');
       const tail = think && think.text ? think.text.trim().replace(/\s+/g, ' ').slice(-180) : '';
       const elapsed = AG.startedAt ? fmtDur((Date.now() - AG.startedAt) / 1000) : '';
@@ -181,16 +195,39 @@
       <details class="ag-trail ag-trail-done"><summary class="ag-sumline">${summaryLine(sm)}<span class="ag-open">Research trail</span></summary>${checklist(steps)}${detail ? `<div class="ag-trail-d">${detail}</div>` : ''}</details>
       ${notes}${answerC || '<div class="ag-note">No answer text.</div>'}${rest.length ? `<div class="ag-gallery">${rest.map(figHtml).join('')}</div>` : ''}${filesHtml(parts)}</div></div>`;
   }
+  // The finished conversation is only redrawn when it changes; the live answer is redrawn while it grows. The view follows
+  // new text until you scroll up, and starts following again when you return to the bottom.
   function drawMsgs() {
     const box = $('#ag-msgs'); if (!box) return;
-    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 140;
-    const items = AG.display.map(it => itemHtml(it, false)).join('') + (AG.live ? itemHtml(AG.live, true) : '');
-    box.innerHTML = items || `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`;
-    if (nearBottom || AG.running) box.scrollTop = box.scrollHeight;
-    plotAgCharts(box);
-    const btn = $('#ag-send'); if (btn) { btn.textContent = AG.running ? 'Stop' : 'Send'; btn.classList.toggle('stop', AG.running); }
+    if (!$('#ag-hist', box)) { box.innerHTML = '<div id="ag-hist"></div><div id="ag-live"></div>'; AG.histKey = null; }
+    const hist = $('#ag-hist', box), live = $('#ag-live', box), top = box.scrollTop;
+    const key = `${AG.thread}|${AG.display.length}|${AG.running}`;
+    if (AG.histKey !== key || AG.histRef !== AG.display) {
+      AG.histKey = key; AG.histRef = AG.display;
+      hist.innerHTML = AG.display.map(it => itemHtml(it, false)).join('') || (AG.live ? '' : `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`);
+      plotAgCharts(hist);
+    }
+    const sel = getSelection(), selecting = sel && !sel.isCollapsed && live.contains(sel.anchorNode);
+    if (!AG.live) live.innerHTML = '';
+    else if (!selecting) { // keep opened details open, and don't pull text away while it is being selected
+      const open = $$('details', live).map(d => d.open);
+      live.innerHTML = itemHtml(AG.live, true);
+      $$('details', live).forEach((d, k) => { if (open[k]) d.open = true; });
+    }
+    box.scrollTop = AG.follow ? box.scrollHeight : top; AG.lastTop = box.scrollTop;
+    drawControls(); agIndicator();
+  }
+  function fitChat() { // the input box always stays on screen, whatever is above the chat
+    const m = $('.ag-main'); if (m) m.style.height = Math.max(420, innerHeight - (m.getBoundingClientRect().top + scrollY) - 14) + 'px';
+  }
+  function drawControls() {
+    const btn = $('#ag-send'), stop = $('#ag-stop'), ta = $('#ag-input'); if (!btn) return;
+    btn.textContent = AG.running ? 'Steer' : 'Send'; btn.disabled = !!AG.sending || AG.stopping || (AG.cfg && !AG.cfg.configured);
+    stop.hidden = !AG.running; stop.disabled = AG.stopping; stop.textContent = AG.stopping ? 'Stopping…' : 'Stop';
+    ta.placeholder = AG.running ? 'Give it a new direction while it works, e.g. “focus on Europe” or “skip the news”…' : 'Ask for research, a deep-dive, or to remember something about you…  (Enter to send, Shift+Enter for a new line)';
+    $('.ag-quick').hidden = AG.running || AG.display.length > 0;
+    $('#ag-latest').hidden = AG.follow;
     const c = $('#ag-cost'); if (c) c.textContent = AG.thread ? `This conversation $${AG.threadCost.toFixed(2)}` : '';
-    agIndicator();
   }
   // header button: Ask / Working… / Answer ready, visible on every page
   function agIndicator() {
@@ -200,13 +237,14 @@
     b.title = AG.running ? 'The research agent is working; click to watch' : AG.unseen ? 'Research finished: open the answer' : 'Ask the research agent (A)';
   }
   // ask from anywhere: opens the Agent tab in a new conversation
-  function agAsk(text) {
+  function agAsk(text, mode = '') {
     if (!LIVE) { location.hash = 'agent'; return; }
-    if (AG.running) { location.hash = 'agent'; toast('The agent is still working on the previous question.'); return; }
+    if (AG.running || AG.sending) { location.hash = 'agent'; toast('The agent is still working. Stop it first, or send it a new direction.'); return; }
     AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0;
-    location.hash = 'agent'; setTimeout(() => agSend(text), 60);
+    location.hash = 'agent'; setTimeout(() => agSend(text, mode), 60);
   }
   function agentInit() {
+    addEventListener('resize', fitChat);
     const b = $('#agent-btn');
     if (b) b.addEventListener('click', () => { location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); });
     if (!LIVE) return;
@@ -223,6 +261,7 @@
     else if (ev.type === 'text') { if (last && last.kind === 'text') last.text += ev.delta; else L.parts.push({ kind: 'text', text: ev.delta }); }
     else if (ev.type === 'tool_call') L.parts.push({ kind: 'tool', id: ev.id, name: ev.name, input: ev.input });
     else if (ev.type === 'tool_result') { const p = L.parts.find(x => x.id === ev.id); if (p) { p.summary = ev.summary; p.hits = ev.hits; p.error = ev.error; if (ev.charts && ev.charts.length) p.charts = ev.charts; } }
+    else if (ev.type === 'steer') { L.parts.push({ kind: 'steer', text: ev.text }); }
     else if (ev.type === 'status') AG.status = ev.text;
     else if (ev.type === 'usage') { AG.turnCost = ev.turn_cost; AG.threadCost = ev.thread_cost; }
     else if (ev.type === 'error') L.parts.push({ kind: 'note', text: ev.text, error: true });
@@ -232,19 +271,20 @@
     clearTimeout(AG.timer);
     if (!AG.thread) return;
     try {
-      const r = await agGet(`/api/agent/events?thread=${encodeURIComponent(AG.thread)}&since=${AG.seq}`);
+      const r = await agGet(`/api/agent/events?thread=${encodeURIComponent(AG.thread)}&since=${AG.seq}`); AG.offline = false;
       r.events.forEach(ev => { applyEvent(ev); if (ev.type === 'step') AG.step = ev.n; }); AG.seq = r.next;
       if (r.usage) AG.threadCost = r.usage.cost_usd || AG.threadCost;
       const finished = r.events.some(e => e.type === 'done') || (!r.running && r.events.length === 0 && AG.running);
       if (finished) {
-        AG.running = false; AG.unseen = S.tab !== 'agent'; await loadThread(AG.thread);
+        AG.running = false; AG.stopping = false; AG.unseen = S.tab !== 'agent'; await loadThread(AG.thread);
         const edits = (([...AG.display].reverse().find(x => x.role === 'assistant') || {}).parts || []).filter(p => p.kind === 'tool' && /^set_(rebalance_rule|rebalance_group|trade_plan)$/.test(p.name) && !p.error);
         if (edits.length) { toast('The agent changed your dashboard · see Overview › Trades'); afterPlanChange(edits.some(p => p.name !== 'set_trade_plan')); } loadThreads(); if (AG.side === 'journal') loadJournal(); if (AG.side === 'memory') loadMemory(); if (AG.side === 'reports') loadReports();
         const lastA = [...AG.display].reverse().find(x => x.role === 'assistant'); const ideas = lastA?.summary?.ideas_logged;
-        toast(`Research finished${ideas ? ` · ${plural(ideas, 'idea')} logged` : ''}${AG.unseen ? ' · open Agent to read' : ''}`);
+        const stopped = lastA?.summary?.status === 'stopped'; loadPipeline();
+        toast(stopped ? 'Stopped. What it found so far is kept.' : `Research finished${ideas ? ` · ${plural(ideas, 'idea')} logged` : ''}${AG.unseen ? ' · open Agent to read' : ''}`);
       }
       drawMsgs();
-    } catch (e) { AG.status = 'Connection lost, retrying'; }
+    } catch (e) { AG.offline = true; drawMsgs(); }
     if (AG.running) AG.timer = setTimeout(poll, 450);
   }
   async function loadThread(id) {
@@ -261,19 +301,33 @@
   async function loadReports() { try { AG.reports = (await agGet('/api/agent/reports')).reports; drawSide(); } catch (e) { /* ignore */ } }
   async function loadJournal() { try { AG.journal = (await agGet('/api/agent/journal')).entries; drawSide(); } catch (e) { /* ignore */ } }
 
-  async function agSend(text) {
-    text = (text || '').trim(); if (!text || AG.running) return;
-    const snap = agentSnapshot();
+  async function agSend(text, mode = '') {
+    text = (text || '').trim(); if (!text || AG.sending || AG.stopping) return;
+    const clear = () => { const ta = $('#ag-input'); if (ta) ta.value = ''; AG.draft = ''; };
+    AG.follow = true;
+    if (AG.running) { // a new direction for the run that is going on
+      AG.sending = true; drawControls();
+      try {
+        const r = await agPost('/api/agent/steer', { thread_id: AG.thread, message: text });
+        if (r.accepted) clear(); else toast('It was just finishing. Send it again as a new question.', true);
+      } catch (e) { toast('Could not send: ' + e.message, true); }
+      AG.sending = false; drawControls(); return;
+    }
+    AG.sending = true; drawControls();
     try {
-      const r = await agPost('/api/agent/send', { thread_id: AG.thread, message: text, snapshot: snap });
+      const r = await agPost('/api/agent/send', { thread_id: AG.thread, message: text, snapshot: agentSnapshot(), mode });
       if (AG.thread !== r.thread_id) { AG.display = []; }
       AG.thread = r.thread_id; store.set('agThread', r.thread_id);
-      AG.display.push({ role: 'user', text }); AG.live = { role: 'assistant', parts: [] }; AG.running = true; AG.seq = 0; AG.turnCost = 0; AG.status = 'Starting'; AG.startedAt = Date.now(); AG.step = 0; AG.unseen = false;
-      const ta = $('#ag-input'); if (ta) ta.value = ''; AG.draft = '';
-      drawMsgs(); loadThreads(); poll();
+      AG.display = [...AG.display, { role: 'user', text }]; AG.live = { role: 'assistant', parts: [] }; AG.running = true; AG.seq = 0; AG.turnCost = 0; AG.status = 'Starting'; AG.startedAt = Date.now(); AG.step = 0; AG.unseen = false;
+      AG.sending = false; clear(); drawMsgs(); loadThreads(); poll();
     } catch (e) { toast('Could not start: ' + e.message, true); }
+    AG.sending = false; drawControls();
   }
-  async function agStop() { if (AG.thread) { try { await agPost('/api/agent/stop', { thread_id: AG.thread }); AG.status = 'Stopping'; } catch (e) { /* ignore */ } } }
+  async function agStop() {
+    if (!AG.thread || !AG.running || AG.stopping) return;
+    AG.stopping = true; drawMsgs();
+    try { await agPost('/api/agent/stop', { thread_id: AG.thread }); } catch (e) { AG.stopping = false; toast('Could not stop: ' + e.message, true); drawMsgs(); }
+  }
 
   // ---------------------------------------------------------------- charts the agent draws (spec -> Plotly, dashboard theme)
   const fileUrl = (name, dl) => `/api/agent/file?thread=${encodeURIComponent(AG.thread || '')}&name=${encodeURIComponent(name)}${dl ? '&dl=1' : ''}`;
@@ -323,12 +377,90 @@
     $$('details.ag-rep', box).forEach(d => d.addEventListener('toggle', () => { if (d.open) plotAgCharts(d); }));
     $$('[data-repdel]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm('Delete this report?')) return; await agPost('/api/agent/report/delete', { id: b.dataset.repdel }); loadReports(); }));
     const nb = $('#ag-new', box); if (nb) nb.addEventListener('click', () => { if (AG.running) return toast('Wait for the current research to finish, or stop it.'); AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0; drawMsgs(); drawSide(); $('#ag-input')?.focus(); });
-    $$('[data-th]', box).forEach(d => d.addEventListener('click', async e => { if (e.target.closest('[data-del]')) return; if (AG.running && d.dataset.th !== AG.thread) return toast('Wait for the current research to finish, or stop it.'); await loadThread(d.dataset.th); drawMsgs(); drawSide(); }));
+    $$('[data-th]', box).forEach(d => d.addEventListener('click', async e => { if (e.target.closest('[data-del]')) return; if (AG.running && d.dataset.th !== AG.thread) return toast('Wait for the current research to finish, or stop it.'); AG.follow = true; await loadThread(d.dataset.th); drawMsgs(); drawSide(); }));
     $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm('Delete this conversation? Memory and journal entries stay.')) return; try { await agPost('/api/agent/thread/delete', { thread_id: b.dataset.del }); if (AG.thread === b.dataset.del) { AG.thread = null; AG.display = []; AG.live = null; drawMsgs(); } loadThreads(); } catch (e) { toast('Delete failed', true); } }));
     $$('[data-memdel]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm(`Delete memory file ${b.dataset.memdel}?`)) return; await agPost('/api/agent/memory/delete', { path: b.dataset.memdel }); loadMemory(); }));
   }
 
   // ---------------------------------------------------------------- research pipeline (shown on Ideas)
+  const DK_STEP = { queued: ['Not started', 'info'], planned: ['Plan ready', 'info'], perfect: ['Perfect world tested', 'warn'], real: ['Real world tested', 'warn'] };
+  const DK_VERDICT = { pursue: ['Worth pursuing', 'good'], not_now: ['Not now', 'warn'], reject: ['Rejected', 'warn'], cannot_test: ['Could not be tested', 'info'] };
+  const topicAsk = (t, plan) => `${plan ? 'Write the test plan for' : 'Develop'} this topic from my research desk (${t.id}): "${t.text}".${t.paper ? ' It comes from a paper I picked.' : ' It is my own idea; find its strongest version.'}${t.note ? ` My note: "${t.note}".` : ''} ${plan ? 'Only write the plan with plan_topic, then show it to me and ask what to change. Do not test yet.' : `${t.plan ? 'Follow the plan that is on the desk.' : 'Plan first.'} Then test it in a perfect world, and only if that passes in the real world. If it is tradeable, find a fund and take it into the pipeline. Record the conclusion.`}`;
+  const deskCall = async (what, body) => { try { const r = await agPost('/api/agent/desk/' + what, body); await loadPipeline(); return r; } catch (e) { toast(e.message, true); return null; } };
+  const pctA = x => `<b class="${x > 0 ? 'pos' : 'neg'}">${F.pct(x, 1, true)}</b>`;
+  function testTable(t) {
+    const p = t.perfect, r = t.real; if (!p) return '';
+    const per = (x, w) => (x ? `${F.pct(x.alpha, 1, true)} (t ${F.num(x.t, 1)}) ${w}` : 'too short to judge'), mk = v => (v === true ? '<span class="pos">✓</span>' : v === false ? '<span class="neg">✕</span>' : '<span class="mut">–</span>');
+    const when = x => `${x.later_is_publication ? 'after publication' : 'in the later half'}, from ${x.later_from.slice(0, 4)}`;
+    const row = (v, l, d) => `<tr><td>${mk(v)}</td><td class="l"><b>${l}</b><br><span class="mut">${d}</span></td></tr>`;
+    return `<p class="dk-what"><b>${esc(p.name)}.</b> ${esc(p.description)}. US data ${p.start.slice(0, 4)} to ${p.end.slice(0, 4)}.</p><div class="st-cols">
+      <div><h3 class="st-sub">1. Perfect world ${pctA(p.alpha)}</h3><p class="note">Long and short, no costs. Is there any alpha?</p><table class="st-tests"><tbody>
+        ${row(p.tests.exists, 'The effect exists', `${F.pct(p.alpha, 1, true)} a year over the market, t ${F.num(p.t, 1)} (needs 2)`)}
+        ${row(p.tests.not_momentum, 'It is not momentum', `${F.pct(p.alpha_ex_momentum, 1, true)} a year without momentum, t ${F.num(p.t_ex_momentum, 1)}`)}
+        ${row(p.is_new ? true : null, p.is_new ? 'It adds something new' : 'It looks like a known premium', `${F.pct(p.alpha_beyond_known, 1, true)} a year beyond size, value, profitability, investment and momentum, t ${F.num(p.t_beyond_known, 1)}`)}
+        ${row(null, 'Later on', per(p.later, when(p)))}</tbody></table></div>
+      <div><h3 class="st-sub">2. Real world ${r ? pctA(r.alpha) : ''}</h3>${r ? `<p class="note">Long only, after ${F.pct(r.cost, 1)} a year for trading and fund costs (assumed).</p><table class="st-tests"><tbody>
+        ${row(r.tests.costs, 'Survives costs without short selling', `${F.pct(r.alpha, 1, true)} a year, t ${F.num(r.t, 1)} (needs 2)`)}
+        ${row(r.tests.later, 'Still works later', per(r.later, when(r)))}
+        ${row(r.tests.settings, 'Does not depend on exact settings', r.settings_positive == null ? 'no nearby versions' : `positive in ${F.pct(r.settings_positive, 0)} of nearby versions`)}
+        ${row(r.tests.many_tries, 'Survives the number of ideas tried', `t ${F.num(r.t, 1)} against ${F.num(r.bar_t, 1)} for ${r.tries} strategies`)}</tbody></table>
+        ${r.passed ? `<p><b>Plan on ${F.pct(r.plan_edge, 1)} a year</b>, about ${F.money(r.plan_edge * D.account.invested * 0.05)} a year on a 5% position.</p>` : ''}` : `<p class="mut">${p.passed ? 'Not tested yet.' : 'Skipped: without alpha in a perfect world there is nothing to trade.'}</p>`}</div></div>`;
+  }
+  function paperRow(p) {
+    const on = AG.dkOpen === p.id;
+    return `<div class="st ${on ? 'on' : ''}"><button class="st-h" data-dk="${esc(p.id)}" aria-expanded="${on}"><span class="st-n"><b>${esc(p.title)}</b><span class="mut">${esc((p.authors || []).slice(0, 3).join(', '))}${(p.authors || []).length > 3 ? ' and others' : ''} · ${p.year || ''}${p.venue ? ' · ' + esc(p.venue) : ''}${p.citations ? ` · cited ${p.citations}×` : ''}</span><span class="dk-claim">${esc(p.claim)}</span></span><span class="badge-s ${p.testable === 'yes' ? 'good' : p.testable === 'partly' ? 'warn' : 'info'}">${{ yes: 'Testable here', partly: 'Partly testable', no: 'Not testable here' }[p.testable] || ''}</span></button>
+      ${on ? `<div class="st-body"><div class="st-cols"><div><h3 class="st-sub">Abstract</h3><p>${esc(p.abstract)}</p>${/^https:\/\//.test(p.url || '') ? `<p><a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">Open the paper ↗</a></p>` : ''}</div>
+        <div><h3 class="st-sub">The scout's reading</h3><p><b>Why it should work.</b> ${esc(p.mechanism)}</p><p><b>Why for you.</b> ${esc(p.why_you)}</p><p><b>How to test it.</b> ${esc(p.how_to_test)}</p><p><b>Main doubt.</b> ${esc(p.doubts)}</p></div></div>
+        ${p.status === 'new' ? `<div class="pl-act"><input class="dk-note" id="dk-note" maxlength="600" placeholder="Optional: your angle on this paper" aria-label="Your angle on this paper"><button class="btn primary" data-dk-do="develop" data-id="${esc(p.id)}">Develop this</button><button class="btn ghost" data-dk-do="skip" data-id="${esc(p.id)}">Skip</button></div>` : p.status === 'skipped' ? `<button class="btn" data-dk-do="restore" data-id="${esc(p.id)}">Bring back</button>` : '<p class="mut">You are developing this one.</p>'}</div>` : ''}</div>`;
+  }
+  function topicRow(t) {
+    const on = AG.dkOpen === t.id, [l, b] = t.result ? DK_VERDICT[t.result.verdict] : DK_STEP[t.step], done = !!t.result, n = AG.desk.topics.filter(x => !x.result);
+    const res = { holds: '<span class="pos">✓</span>', fails: '<span class="neg">✕</span>', unclear: '<span class="mut">?</span>' };
+    return `<div class="st ${on ? 'on' : ''}"><button class="st-h" data-dk="${esc(t.id)}" aria-expanded="${on}"><span class="st-n"><b>${esc(t.text)}</b><span class="mut">${t.paper ? `Paper, ${t.paper.year || ''}` : 'Your idea'}${t.note ? ` · your note: ${esc(t.note)}` : ''}</span></span><span class="badge-s ${b}">${l}</span></button>
+      ${on ? `<div class="st-body">${t.result ? `<p><b>Conclusion.</b> ${esc(t.result.conclusion)}</p>` : ''}
+        ${t.plan ? `<h3 class="st-sub">Test plan</h3><p>${esc(t.plan.question)}</p><table class="st-tests"><tbody>${t.plan.claims.map((c, k) => { const f = t.result && t.result.findings[k]; return `<tr><td>${f ? res[f.result] : k + 1}</td><td class="l"><b>${esc(c.claim)}</b><br><span class="mut">Test: ${esc(c.how)} Sinks if: ${esc(c.fails_if)}</span>${f ? `<br>${esc(f.finding)}` : ''}</td></tr>`; }).join('')}</tbody></table>` : '<p class="mut">Nothing tested yet. The agent first writes down what must be true and what would sink the idea, then tests that.</p>'}
+        ${testTable(t)}
+        ${t.ideas.length ? `<p><b>In the pipeline:</b> ${t.ideas.map(e => `${esc(e.title)} (${PL_STAGE[e.stage][0].toLowerCase()})`).join(', ')}</p>` : ''}
+        ${done && t.result.next_angles.length ? `<h3 class="st-sub">Angles to try next</h3><div class="pl-act">${t.result.next_angles.map(x => `<button class="btn" data-dk-angle="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
+        <div class="pl-act dk-foot">${done ? '' : `<button class="btn primary" data-dk-run="${esc(t.id)}">${t.plan ? 'Run this plan' : 'Develop now'}</button>${t.perfect ? '' : `<button class="btn" data-dk-plan="${esc(t.id)}">${t.plan ? 'Change the plan' : 'Show me the plan first'}</button>`}<button class="btn ghost" data-dk-note="${esc(t.id)}">${t.note ? 'Edit note' : 'Add a note'}</button>${n.length > 1 && n[0].id !== t.id ? `<button class="btn ghost" data-dk-do="first" data-id="${esc(t.id)}">Move to top</button>` : ''}`}<button class="btn ghost" data-dk-do="remove" data-id="${esc(t.id)}">Remove</button></div></div>` : ''}</div>`;
+  }
+  function drawDesk() {
+    const box = $('#dk-box'); if (!box) return;
+    if (!AG.desk) { box.innerHTML = `<p class="mut">${AG.plErr ? 'The research desk could not be loaded. Refresh the page to try again.' : 'Loading…'}</p>`; return; }
+    const { papers, topics } = AG.desk, fresh = papers.filter(p => p.status === 'new'), skipped = papers.filter(p => p.status === 'skipped'), open = topics.filter(t => !t.result), done = topics.filter(t => t.result);
+    const ideas = (AG.pipeline || []).filter(e => PL_STAGE[e.stage][2]).length, tab = AG.deskTab;
+    const keep = $('#dk-in', box) ? $('#dk-in', box).value : '';
+    const tabs = [['explore', 'Explore', plural(fresh.length, 'paper') + ' to review'], ['develop', 'Develop', plural(open.length, 'topic') + ' to test'], ['decide', 'Decide', plural(ideas, 'idea') + ' in the pipeline']];
+    const more = (rows, label, fn) => (rows.length ? `<details class="pl-done"><summary>${label}</summary><div class="st-list">${rows.map(fn).join('')}</div></details>` : '');
+    box.innerHTML = `<div class="dk-tabs" role="tablist">${tabs.map(([k, l, d], i) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-dk-tab="${k}"><b>${i + 1}. ${l}</b><span>${d}</span></button>`).join('')}</div>
+      ${tab === 'explore' ? `<p>A scout reads the academic literature and brings back papers with their abstracts. You pick what is worth developing.</p>
+        <div class="dk-form"><input id="dk-in" maxlength="400" placeholder="A theme, or leave empty to let it look at what your portfolio lacks" aria-label="Theme to explore"><button class="btn primary" id="dk-scout">Find research</button></div>
+        ${fresh.length ? `<div class="st-list">${fresh.map(paperRow).join('')}</div>` : '<p class="mut">No papers waiting for you.</p>'}${more(skipped, `${plural(skipped.length, 'paper')} skipped`, paperRow)}`
+      : tab === 'develop' ? `<p>Each topic gets a plan, then a test in a perfect world without costs. Only if there is alpha does it get tested as something you could really trade.</p>
+        <div class="dk-form"><input id="dk-in" maxlength="600" placeholder="Your own idea, e.g. dull companies beat exciting ones, or ageing populations" aria-label="Your idea"><button class="btn primary" id="dk-add">Add idea</button></div>
+        ${open.length ? `<div class="st-list">${open.map(topicRow).join('')}</div>` : '<p class="mut">Nothing to develop yet. Add an idea, or pick a paper under Explore.</p>'}${more(done, `${plural(done.length, 'topic')} finished`, topicRow)}` : '<div id="pl-box"></div>'}`;
+    const inp = $('#dk-in', box); if (inp) inp.value = keep;
+    $$('[data-dk-tab]', box).forEach(b => b.addEventListener('click', () => { AG.deskTab = b.dataset.dkTab; store.set('agDeskTab', AG.deskTab); if (inp) inp.value = ''; drawDesk(); $(`[data-dk-tab="${AG.deskTab}"]`).focus(); }));
+    $$('.pl-done', box).forEach((d, k) => { d.open = !!(AG.dkMore || {})[tab + k]; d.addEventListener('toggle', () => { (AG.dkMore = AG.dkMore || {})[tab + k] = d.open; }); });
+    $$('[data-dk]', box).forEach(b => b.addEventListener('click', () => { AG.dkOpen = AG.dkOpen === b.dataset.dk ? null : b.dataset.dk; drawDesk(); $(`[data-dk="${b.dataset.dk}"]`)?.focus(); }));
+    const scout = () => { const x = inp.value.trim(); inp.value = ''; agAsk(x ? `Explore the academic research on this theme and put the best papers on my desk: ${x}` : 'Explore the academic research for ideas that address what my portfolio lacks, and put the best papers on my desk.', 'scout'); };
+    const add = async text => { const r = await deskCall('add', { text }); if (r) { AG.dkOpen = r.topic.id; const i2 = $('#dk-in'); if (i2) i2.value = ''; drawDesk(); } };
+    if (tab === 'explore') $('#dk-scout', box).addEventListener('click', scout);
+    if (tab === 'develop') $('#dk-add', box).addEventListener('click', () => add(inp.value));
+    if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tab === 'explore' ? scout() : add(inp.value); } });
+    const topic = id => topics.find(t => t.id === id);
+    $$('[data-dk-run]', box).forEach(b => b.addEventListener('click', () => agAsk(topicAsk(topic(b.dataset.dkRun), false))));
+    $$('[data-dk-plan]', box).forEach(b => b.addEventListener('click', () => agAsk(topicAsk(topic(b.dataset.dkPlan), true))));
+    $$('[data-dk-angle]', box).forEach(b => b.addEventListener('click', () => add(b.dataset.dkAngle)));
+    $$('[data-dk-note]', box).forEach(b => b.addEventListener('click', () => { const t = topic(b.dataset.dkNote); const x = prompt('What should the agent keep in mind for this topic?', t.note || ''); if (x !== null) deskCall('note', { id: t.id, text: x }); }));
+    $$('[data-dk-do]', box).forEach(b => b.addEventListener('click', async () => {
+      const what = b.dataset.dkDo; if (what === 'remove' && !confirm('Remove this topic with its plan and test results?')) return;
+      const r = await deskCall(what, { id: b.dataset.id, note: ($('#dk-note', box) || {}).value });
+      if (r && what === 'develop') { AG.deskTab = 'develop'; store.set('agDeskTab', 'develop'); AG.dkOpen = r.topic.id; drawDesk(); toast('Added to Develop'); }
+    }));
+    drawPipeline();
+  }
+
   const PL_STAGE = { idea: ['Idea', 'info', 'Written down, not tested'], watch: ['Watch', 'warn', 'Tested, waiting'], ready: ['Ready', 'good', 'Passed the checks, your decision'],
     pilot: ['Pilot', 'good', 'Bought, being followed'], rejected: ['Rejected', 'crit', ''], closed: ['Closed', 'info', ''] };
   const plDate = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
@@ -357,11 +489,12 @@
     $$('[data-pl-ask]', box).forEach(b => b.addEventListener('click', () => { const e = all.find(x => x.id === b.dataset.plAsk); agAsk(`Review the idea "${e.title}" (${e.id}) in my research pipeline. Check its kill rule and what changed, make the strongest case against it, then move it as far as the evidence allows.`); }));
     $$('[data-pl-drop]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm('Drop this idea? It stays in the list with its history.')) return; try { await agPost('/api/agent/pipeline/dismiss', { id: b.dataset.plDrop }); } catch (e) { toast('Could not drop the idea', true); } loadPipeline(); }));
   }
-  async function loadPipeline() { try { AG.pipeline = (await agGet('/api/agent/pipeline')).ideas; AG.plErr = false; } catch (e) { AG.plErr = true; } drawPipeline(); }
+  async function loadPipeline() { try { const r = await agGet('/api/agent/pipeline'); AG.pipeline = r.ideas; AG.desk = { papers: r.papers, topics: r.topics }; AG.plErr = false; } catch (e) { AG.plErr = true; } drawDesk(); }
 
   const AG_PROMPTS = [
-    ['Run the pipeline', 'Run my research pipeline. First review every idea that is due. If the pipeline is empty, look in the journal for open buy ideas that still make sense and are not done yet, and file only those. Then look for at most two new ideas that address what my portfolio actually lacks, argue against each one, file the ones that survive, and move each open idea as far as the evidence allows. End with what is ready for my decision, what you rejected and why, and what we wait for.'],
+    ['Run the pipeline', 'Run my research pipeline. First review every idea that is due. Then develop the open topics on my research desk in my order, at most two. If the pipeline is empty, look in the journal for open buy ideas that still make sense and are not done yet, and file only those. Only if there are no open topics, look for at most two new ideas that address what my portfolio actually lacks. Argue against each one, file the ones that survive, and move each open idea as far as the evidence allows. End with what is ready for my decision, what you rejected and why, and what we wait for.'],
     ['Trade ideas', 'Give me this month’s trade ideas. Start from the Next-trades framework, test the best candidates and any better instruments you can find with analyze_security, check fundamentals and recent news, respect my cash buffer and rebalancing targets, and log each idea.'],
+    ['Explore research', 'Explore the academic research for ideas that address what my portfolio lacks, and put the best papers on my desk.', 'scout'],
     ['New strategy', 'Develop one new investment strategy for my portfolio from economic logic, not from what went up. Start with what my portfolio lacks, write down a few candidate mechanisms with who is on the other side of each, drop the weak ones, then test the best one or two with test_strategy. Argue against the survivor, and give me a pilot size with kill criteria, or tell me plainly that nothing is good enough.'],
     ['Weakest holding', 'Deep-dive my weakest holding on fundamentals and quant combined. Is the thesis still intact? Hold, top up or trim, and why?'],
     ['Company deep-dive', 'Run a full equity research deep-dive on the largest single company I own through my ETFs: business quality, valuation (peers, DCF and reverse DCF), estimate revisions and news, portfolio fit, bear/base/bull scenarios, with charts. Save it as a report.'],
@@ -380,23 +513,30 @@
         <aside class="ag-side card" id="ag-side"></aside>
         <section class="ag-main card">
           <div class="ag-head"><div><div class="ag-title">Research agent</div><div class="card-s" id="ag-cfg">Connecting…</div></div><div class="card-s" id="ag-cost"></div></div>
-          <div class="ag-msgs" id="ag-msgs" aria-live="polite"></div>
+          <div class="ag-scroll"><div class="ag-msgs" id="ag-msgs" tabindex="0" aria-label="Conversation"></div><button class="btn" id="ag-latest" hidden>↓ Latest</button></div>
           <div class="ag-quick">${AG_PROMPTS.map(([l], i) => `<button class="btn ghost" data-q="${i}">${esc(l)}</button>`).join('')}</div>
-          <div class="ag-compose"><textarea id="ag-input" rows="2" placeholder="Ask for research, a deep-dive, or to remember something about you…  (Enter to send, Shift+Enter for a new line)">${esc(AG.draft)}</textarea><button class="btn primary" id="ag-send">Send</button></div>
+          <div class="ag-compose"><textarea id="ag-input" rows="2" aria-label="Message to the agent">${esc(AG.draft)}</textarea><button class="btn stop" id="ag-stop" hidden>Stop</button><button class="btn primary" id="ag-send">Send</button></div>
         </section>
       </div>`;
     AG.unseen = false;
-    drawSide(); drawMsgs();
+    AG.follow = true; fitChat(); drawSide(); drawMsgs();
     const ta = $('#ag-input', el);
     ta.addEventListener('input', () => { AG.draft = ta.value; });
     ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); agSend(ta.value); } });
-    $('#ag-send', el).addEventListener('click', () => (AG.running ? agStop() : agSend(ta.value)));
-    $$('[data-q]', el).forEach(b => b.addEventListener('click', () => agSend(AG_PROMPTS[+b.dataset.q][1])));
+    $('#ag-send', el).addEventListener('click', () => agSend(ta.value)); $('#ag-stop', el).addEventListener('click', agStop);
+    const mb = $('#ag-msgs', el); const setFollow = f => { if (f !== AG.follow) { AG.follow = f; $('#ag-latest').hidden = f; } };
+    mb.addEventListener('wheel', e => { if (e.deltaY < 0 && mb.scrollTop > 0) setFollow(false); }, { passive: true });
+    mb.addEventListener('scroll', () => { // any move up stops following at once; reaching the bottom starts it again
+      if (mb.scrollHeight - mb.scrollTop - mb.clientHeight < 8) setFollow(true); else if (mb.scrollTop < AG.lastTop - 1) setFollow(false);
+      AG.lastTop = mb.scrollTop;
+    }, { passive: true });
+    $('#ag-latest', el).addEventListener('click', () => { setFollow(true); mb.scrollTop = mb.scrollHeight; AG.lastTop = mb.scrollTop; });
+    $$('[data-q]', el).forEach(b => b.addEventListener('click', () => agSend(AG_PROMPTS[+b.dataset.q][1], AG_PROMPTS[+b.dataset.q][2])));
     (async () => {
       try {
         AG.cfg = await agGet('/api/agent/status');
         const c = $('#ag-cfg'); if (c) c.textContent = AG.cfg.configured ? `${AG.cfg.model} · effort ${AG.cfg.effort} · memory on · web ${AG.cfg.web_search ? 'on' : 'off'} · max $${AG.cfg.max_cost_per_turn_usd} per question` : 'ANTHROPIC_API_KEY missing in .env';
-        if (!AG.cfg.configured) { const s = $('#ag-send'); if (s) s.disabled = true; }
+        drawControls();
       } catch (e) { const c = $('#ag-cfg'); if (c) c.textContent = 'Server unavailable'; }
       loadThreads();
       if (AG.thread && !AG.display.length && !AG.running) { try { await loadThread(AG.thread); drawMsgs(); } catch (e) { AG.thread = null; store.set('agThread', null); } }

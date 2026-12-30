@@ -444,4 +444,4 @@ def build(cache_dir: Path, home: str, factor_res: dict | None = None, funds: dic
     order = {"supported": 0, "promising": 1, "rejected": 2}
     rows.sort(key=lambda r: (order[r["verdict"]], -r["t"]))
     return {"strategies": rows, "tries": tries, "bar_t": required_t(tries), "home": home,
-            "trials": [{k: t.get(k) for k in ("at", "name", "logic", "verdict", "alpha", "t", "later_alpha")} for t in read_trials()][::-1][:20]}
+            "trials": [{k: t.get(k) for k in ("at", "name", "logic", "verdict", "alpha", "t", "later_alpha")} for t in read_trials() if not t.get("topic")][::-1][:20]}

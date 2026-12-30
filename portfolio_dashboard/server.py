@@ -211,8 +211,8 @@ class Handler(BaseHTTPRequestHandler):
             from . import equity_tools as ET
             return self._json(200, {"reports": ET.list_reports()})
         if path == "/api/agent/pipeline":
-            from . import pipeline as PL
-            return self._json(200, {"ideas": PL.list_ideas()})
+            from . import desk as DK, pipeline as PL
+            return self._json(200, {"ideas": PL.list_ideas(), **DK.desk()})
         if path == "/api/agent/journal":
             from . import research_tools as RT
             return self._json(200, {"entries": RT.read_journal(100)})
@@ -234,10 +234,13 @@ class Handler(BaseHTTPRequestHandler):
                 if not AG.api_key_present():
                     return self._json(400, {"error": "ANTHROPIC_API_KEY is not set in .env"})
                 try:
-                    t = AG.start_turn(body.get("thread_id"), text[:20000], body.get("snapshot"))
+                    t = AG.start_turn(body.get("thread_id"), text[:20000], body.get("snapshot"), str(body.get("mode") or ""))
                 except RuntimeError as exc:
                     return self._json(409, {"error": str(exc)})
                 return self._json(202, {"thread_id": t.id})
+            if path == "/api/agent/steer":
+                text = str(body.get("message") or "").strip()[:4000]
+                return self._json(200, {"accepted": bool(text) and AG.steer_turn(str(body.get("thread_id") or ""), text)})
             if path == "/api/agent/stop":
                 return self._json(200, {"stopped": AG.stop_turn(str(body.get("thread_id") or ""))})
             if path == "/api/agent/thread/delete":
@@ -245,6 +248,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/agent/report/delete":
                 from . import equity_tools as ET
                 return self._json(200, {"deleted": ET.delete_report(str(body.get("id") or ""))})
+            if path.startswith("/api/agent/desk/"):
+                from . import desk as DK
+                res = DK.edit(path.rsplit("/", 1)[1], body)
+                return self._json(400 if "error" in res else 200, res)
             if path == "/api/agent/pipeline/dismiss":
                 from . import pipeline as PL
                 return self._json(200, {"dismissed": PL.dismiss(str(body.get("id") or ""))})
@@ -272,6 +279,16 @@ def _port_in_use(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def _warm_up() -> None:
+    """Load the Anthropic SDK in the background: it takes seconds, which the first question would otherwise wait for."""
+    try:
+        from . import agent as AG
+        if AG.api_key_present():
+            AG.memory_tool()
+    except Exception:
+        log.debug("agent warm-up failed", exc_info=True)
+
+
 def serve(port: int = 8050, open_browser: bool = True, demo: bool = False) -> None:
     url = f"http://127.0.0.1:{port}/"
     if _port_in_use(port):  # already running: just open it
@@ -284,6 +301,7 @@ def serve(port: int = 8050, open_browser: bool = True, demo: bool = False) -> No
     p = _report_path()
     if not p.exists() or time.time() - p.stat().st_mtime > STALE_AFTER:
         start_refresh()
+    threading.Thread(target=_warm_up, daemon=True).start()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     log.info("Dashboard running at %s (started %s)", url, datetime.now().strftime("%H:%M"))
     if open_browser:

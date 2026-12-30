@@ -36,6 +36,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Risk** | Value at risk, expected shortfall, drawdowns, volatility, risk contribution per holding, stress tests and a scenario builder. |
 | **Factor analysis** | CAPM, Fama-French and momentum loadings with confidence intervals and return attribution. |
 | **Look-through** | Country, sector and currency exposure underneath your ETFs, with country risk premiums. |
+| **Research desk** | A scout agent searches the academic literature and brings back real papers with their abstracts. You pick one, or add your own idea. It is then tested twice: does the alpha exist in a perfect world, and is it still there after costs, long-only and since publication? |
 | **Research pipeline** | Ideas move from idea to watch, ready and pilot. The dashboard reruns the evidence at each step and refuses ideas that fail, whatever the agent thinks. Every idea comes back for review. |
 | **Strategy lab** | Investment strategies that start from economic logic and must survive six hard tests on decades of data. Shows what failed, too. |
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
@@ -59,6 +60,12 @@ Ask a question such as "What is my weakest holding?" or "Would this ETF improve 
 
 <sub>A real, unedited answer about the fictional demo account. It took 50 seconds and cost $0.28. It is an example, not investment advice.</sub>
 
+![Research desk with academic papers found by the scout agent, each with its main claim and whether it can be tested](docs/images/research-desk.png)
+
+<sub>Papers the scout found for the theme "why boring, stable businesses are priced too cheaply". Titles, authors and abstracts come from the source, not from the model.</sub>
+
+- **Finds and tests research.** A scout brings back academic papers, you choose what to develop, and each idea is tested without costs first and as something you could really trade second.
+- **Takes direction.** Add your own ideas, see the test plan before it runs, and steer or stop the agent while it works.
 - **Knows your portfolio.** It works from your holdings, risk, factor exposures, cash buffer and rebalancing targets.
 - **Does the analysis.** It can test how a security would fit alongside your holdings, read financial statements, run a discounted cash flow valuation, compare peers and search the web for recent news.
 - **Shows its work.** Answers can include charts, and in-depth research is saved as a report.
