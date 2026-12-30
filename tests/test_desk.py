@@ -3,7 +3,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from portfolio_dashboard import alphatest as A, config, desk as D, papers, pipeline as P, strategies as ST
+from portfolio_dashboard import alphatest as A, config, desk as D, papers, pipeline as P, research_tools as RT, strategies as ST
 
 LONG = "a sentence that is long enough to count as an argument"
 SPEC = {"kind": "sort", "characteristic": "accruals", "long_side": "low"}
@@ -13,6 +13,7 @@ SPEC = {"kind": "sort", "characteristic": "accruals", "long_side": "low"}
 def world(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA_DIR", tmp_path)
     monkeypatch.setattr(config, "_demo", True)
+    monkeypatch.setattr(RT, "report", dict)  # no built report needed
     idx = pd.period_range("1970-01", periods=600, freq="M")
     rng = np.random.default_rng(5)
     fac = pd.DataFrame(rng.normal(0, 0.02, (600, 6)), index=idx, columns=A.FACTORS)
