@@ -1492,6 +1492,7 @@
       : k.startsWith('C:') ? `${esc((D.quant.candidates.find(c => c.key === k) || {}).name || k.slice(2))} <span class="tk">${esc(k.slice(2))}</span>` : esc(shortOf(k)));
     const curW = k => D.series.weights[k] || 0;
     el.innerHTML = `
+      ${LIVE ? card('Research pipeline', '<div id="pl-box"></div>', 'Ideas move forward only on evidence') + '<div class="gap"></div>' : ''}
       ${strategyLab()}<div class="gap"></div>
       <div class="card" style="margin-bottom:14px"><div class="card-t" style="margin-bottom:6px">Housekeeping for your portfolio</div><p class="note" style="margin:0 0 12px">Checks on risk, overlap, cash and costs in what you hold now. Rules of thumb, not personal advice.</p>
         <ul class="insights recs">${recs.map(r => `<li><span class="badge ${r.lvl}">${{ info: 'i', warn: '!', good: '✓' }[r.lvl]}</span><div><div class="rec-t">${r.title}</div><div>${r.body}</div>${r.preset ? `<button class="btn" data-preset="${r.preset}" style="margin-top:8px">Try it in the portfolio lab ↓</button>` : ''}</div></li>`).join('')}</ul></div>
@@ -1513,6 +1514,7 @@
         annotations: [{ x: st.later_from, yref: 'paper', y: 1, text: st.later_is_publication ? 'published' : 'later half', showarrow: false, xanchor: 'left', xshift: 4, font: { size: 11, color: t.mut } }] }));
     $$('[data-st]', el).forEach(b => b.addEventListener('click', () => { S.strat = b.dataset.st === st?.id ? null : b.dataset.st; const y = scrollY; render(); scrollTo(0, y); }));
     $$('[data-st-ask]', el).forEach(b => b.addEventListener('click', () => agAsk(`Challenge the strategy "${st.name}" in my strategy lab. Read get_strategy_lab, make the strongest case against it (logic, decay since publication, costs, overlap with what I hold), then say whether a pilot makes sense for my portfolio, with which fund, how much, and when to stop.`)));
+    if (LIVE) { drawPipeline(); loadPipeline(); }
     const sn = $('#st-new', el); if (sn) sn.addEventListener('click', () => agAsk(AG_PROMPTS.find(p => p[0] === 'New strategy')[1]));
 
     const update = () => {

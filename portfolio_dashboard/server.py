@@ -210,6 +210,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/agent/reports":
             from . import equity_tools as ET
             return self._json(200, {"reports": ET.list_reports()})
+        if path == "/api/agent/pipeline":
+            from . import pipeline as PL
+            return self._json(200, {"ideas": PL.list_ideas()})
         if path == "/api/agent/journal":
             from . import research_tools as RT
             return self._json(200, {"entries": RT.read_journal(100)})
@@ -242,6 +245,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/agent/report/delete":
                 from . import equity_tools as ET
                 return self._json(200, {"deleted": ET.delete_report(str(body.get("id") or ""))})
+            if path == "/api/agent/pipeline/dismiss":
+                from . import pipeline as PL
+                return self._json(200, {"dismissed": PL.dismiss(str(body.get("id") or ""))})
             if path == "/api/agent/memory/delete":
                 return self._json(200, {"deleted": AG.delete_memory(str(body.get("path") or ""))})
             return self._send(404, b"not found", "text/plain")

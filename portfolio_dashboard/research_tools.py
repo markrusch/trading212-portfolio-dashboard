@@ -540,7 +540,7 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {"evaluate": {"type": "boolean"}, "limit": {"type": "integer"}},
                       "required": ["evaluate", "limit"], "additionalProperties": False}},
     {"name": "log_research_note",
-     "description": "Record a trade idea or research conclusion in the persistent journal with today's prices, so it can be reviewed "
+     "description": "Record a call that is not a new buy idea (trim, hold, swap, target change, research conclusion; new buys go to file_idea) in the persistent journal with today's prices, so it can be reviewed "
                     "later. Log every concrete recommendation you make (action buy/add/trim/hold/watch/avoid).",
      "input_schema": {"type": "object", "properties": {
          "title": {"type": "string"}, "thesis": {"type": "string", "description": "Why, per lens, key risks, what would change the view"},
@@ -590,8 +590,8 @@ def test_strategy(args: dict) -> dict:
 
 
 def all_tools() -> list[dict]:
-    from . import equity_tools as ET, plan_tools as PT
-    return TOOLS + ET.TOOLS + PT.TOOLS
+    from . import equity_tools as ET, pipeline as PL, plan_tools as PT
+    return TOOLS + ET.TOOLS + PT.TOOLS + PL.TOOLS
 
 
 def _validate(name: str, args) -> str | None:
@@ -621,9 +621,10 @@ def run_tool(name: str, args: dict) -> tuple[str, bool, list]:
     if err:
         return json.dumps({"INVALID_INPUT": err}), True, []
     try:
-        from . import equity_tools as ET, plan_tools as PT
-        if any(t["name"] == name for t in PT.TOOLS):
-            out = PT.run(name, args) or {"error": "no result"}
+        from . import equity_tools as ET, pipeline as PL, plan_tools as PT
+        mod = next((m for m in (PT, PL) if any(t["name"] == name for t in m.TOOLS)), None)
+        if mod:
+            out = mod.run(name, args) or {"error": "no result"}
             return json.dumps(_clean(out), default=str), isinstance(out, dict) and "error" in out and len(out) <= 3, []
         if any(t["name"] == name for t in ET.TOOLS):
             out = ET.run(name, args) or {"error": "no result"}

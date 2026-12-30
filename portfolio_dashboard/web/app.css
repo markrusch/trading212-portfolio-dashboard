@@ -595,3 +595,8 @@ table.plan-months tr.sel td { background: var(--brand-soft); }
 .st-tests td { white-space: normal; vertical-align: top; } .st-tests td:first-child { width: 24px; font-weight: 700; }
 .st-sub { font-size: 14px; margin: 18px 0 6px; }
 @media (max-width: 800px) { .st-cols { grid-template-columns: 1fr; gap: 6px; } }
+.pl-track { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+.pl-step { display: grid; gap: 1px; padding: 10px 12px; border-radius: var(--r-md); background: var(--card2); font-size: 13px; } .pl-step b { font-size: 20px; } .pl-step .mut { font-size: 12.5px; }
+.pl-st { min-width: 58px; text-align: center; } .pl-hist { margin: 0 0 12px; padding-left: 18px; } .pl-hist li { margin-bottom: 4px; }
+.pl-act { display: flex; flex-wrap: wrap; gap: 8px; } .pl-done { margin-top: 14px; } .pl-done summary { cursor: pointer; margin-bottom: 8px; }
+@media (max-width: 800px) { .pl-track { grid-template-columns: 1fr 1fr; } }

@@ -72,7 +72,7 @@
   // ---------------------------------------------------------------- rendering of one conversation
   const TOOL_LABEL = { get_portfolio_overview: ['Portfolio', '◧'], get_framework_snapshot: ['Framework', '◎'], analyze_security: ['Analyse', '⚖'],
     search_securities: ['Find', '⌕'], get_holding_detail: ['Holding', '◫'], get_market_and_risk_context: ['Risk context', '≈'], get_research_journal: ['Journal', '☰'],
-    log_research_note: ['Log idea', '✎'], get_strategy_lab: ['Strategy lab', '⚗'], test_strategy: ['Test strategy', '⚗'], memory: ['Memory', '◆'], web_search: ['Web search', '⌕'], web_fetch: ['Read page', '↗'],
+    log_research_note: ['Log idea', '✎'], get_strategy_lab: ['Strategy lab', '⚗'], test_strategy: ['Test strategy', '⚗'], get_pipeline: ['Pipeline', '☰'], file_idea: ['File idea', '✎'], move_idea: ['Check idea', '⚖'], memory: ['Memory', '◆'], web_search: ['Web search', '⌕'], web_fetch: ['Read page', '↗'],
     code_execution: ['Filter results', '⚙'], bash_code_execution: ['Filter results', '⚙'], text_editor_code_execution: ['Filter results', '⚙'],
     get_financials: ['Financials', '▤'], dcf_valuation: ['DCF', '≋'], compare_peers: ['Peers', '⇆'], get_analyst_view: ['Analysts', '◉'],
     plot_price_history: ['Chart', '📈'], plot_fundamentals: ['Chart', '📊'], plot_data: ['Chart', '📊'], save_research_report: ['Report', '▣'] };
@@ -138,7 +138,7 @@
   function clientSummary(it) {
     const tools = (it.parts || []).filter(p => p.kind === 'tool'); const c = n => tools.filter(p => p.name === n).length;
     return { status: 'done', steps: it.steps, cost_usd: it.cost_usd, duration_s: null, securities_tested: [...new Set(tools.filter(p => p.name === 'analyze_security').map(p => (p.input || {}).symbol).filter(Boolean))],
-      web_searches: c('web_search'), ideas_logged: c('log_research_note'), memory_writes: tools.filter(p => p.name === 'memory' && (p.input || {}).command !== 'view').length };
+      web_searches: c('web_search'), ideas_logged: c('log_research_note') + c('file_idea'), ideas_moved: c('move_idea'), memory_writes: tools.filter(p => p.name === 'memory' && (p.input || {}).command !== 'view').length };
   }
   const ST_LABEL = { done: ['ok', '✓ Done'], stopped: ['mid', '■ Stopped'], limit: ['mid', 'Limit reached'], error: ['bad', '! Error'] };
   function summaryLine(sm) {
@@ -146,7 +146,7 @@
     const bits = [sm.duration_s != null ? fmtDur(sm.duration_s) : null, sm.steps ? plural(sm.steps, 'step') : null,
       (sm.securities_tested || []).length ? `tested ${plural(sm.securities_tested.length, 'security', 'securities')}` : null,
       sm.valuations ? plural(sm.valuations, 'valuation') : null, sm.charts ? plural(sm.charts, 'chart') : null,
-      sm.web_searches ? plural(sm.web_searches, 'web search', 'web searches') : null, sm.ideas_logged ? `${plural(sm.ideas_logged, 'idea')} logged` : null,
+      sm.web_searches ? plural(sm.web_searches, 'web search', 'web searches') : null, sm.ideas_logged ? `${plural(sm.ideas_logged, 'idea')} logged` : null, sm.ideas_moved ? `${plural(sm.ideas_moved, 'pipeline check')}` : null,
       sm.reports ? 'report saved' : null, (sm.files || []).length ? plural(sm.files.length, 'file') : null,
       sm.memory_writes ? 'memory updated' : null, sm.cost_usd != null ? `$${Number(sm.cost_usd).toFixed(2)}` : null].filter(Boolean);
     return `<span class="ag-st ${st[0]}">${st[1]}</span><span class="ag-sumtxt">${esc(bits.join(' · '))}</span>`;
@@ -328,7 +328,39 @@
     $$('[data-memdel]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm(`Delete memory file ${b.dataset.memdel}?`)) return; await agPost('/api/agent/memory/delete', { path: b.dataset.memdel }); loadMemory(); }));
   }
 
+  // ---------------------------------------------------------------- research pipeline (shown on Ideas)
+  const PL_STAGE = { idea: ['Idea', 'info', 'Written down, not tested'], watch: ['Watch', 'warn', 'Tested, waiting'], ready: ['Ready', 'good', 'Passed the checks, your decision'],
+    pilot: ['Pilot', 'good', 'Bought, being followed'], rejected: ['Rejected', 'crit', ''], closed: ['Closed', 'info', ''] };
+  const plDate = d => new Date(d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  function plDetail(e) {
+    const ev = e.evidence, open = PL_STAGE[e.stage][2] !== '';
+    return `<div class="st-body"><div class="st-cols"><div><p><b>Why it should work.</b> ${esc(e.logic)}</p><p><b>Who is on the other side.</b> ${esc(e.other_side)}</p>
+        <p><b>Strongest argument against.</b> ${esc(e.counter)}</p><p><b>When to stop.</b> ${esc(e.kill)}</p></div>
+      <div>${ev ? `<table class="st-tests"><tbody>${ev.checks.map(c => `<tr><td>${c.ok === true ? '<span class="pos">✓</span>' : c.ok === false ? `<span class="${c.required ? 'neg' : 'mut'}">✕</span>` : '<span class="mut">–</span>'}</td><td class="l"><b>${esc(c.label)}</b>${c.required ? '' : ' <span class="mut">(note)</span>'}<br><span class="mut">${esc(c.detail)}</span></td></tr>`).join('')}</tbody></table><p class="note">Checked by the dashboard on ${plDate(ev.at)}, for a position of ${F.num(ev.size_pct, 1)}% of holdings.</p>` : '<p class="mut">No evidence yet. The dashboard runs the checks when the agent tries to move this idea.</p>'}</div></div>
+      ${open && e.next_step ? `<p><b>Next.</b> ${esc(e.next_step)}</p>` : ''}
+      <h3 class="st-sub">History</h3><ul class="pl-hist">${e.history.slice().reverse().map(h => `<li><span class="mut">${plDate(h.at)}</span> <b>${PL_STAGE[h.stage][0]}</b> ${esc(h.reason)}</li>`).join('')}</ul>
+      ${open ? `<div class="pl-act"><button class="btn" data-pl-ask="${esc(e.id)}">Review with the agent</button><button class="btn ghost" data-pl-drop="${esc(e.id)}">Drop this idea</button></div>` : ''}</div>`;
+  }
+  function drawPipeline() {
+    const box = $('#pl-box'); if (!box) return;
+    const all = AG.pipeline; if (!all) { box.innerHTML = `<p class="mut">${AG.plErr ? 'The pipeline could not be loaded. Refresh the page to try again.' : 'Loading…'}</p>`; return; }
+    const open = all.filter(e => PL_STAGE[e.stage][2]), done = all.filter(e => !PL_STAGE[e.stage][2]), due = open.filter(e => e.due || e.stale).length;
+    const row = e => { const [l, b] = PL_STAGE[e.stage], on = AG.plOpen === e.id; const flag = e.due ? 'review due' : e.stale ? 'evidence is old, check again' : '';
+      return `<div class="st ${on ? 'on' : ''}"><button class="st-h" data-pl="${esc(e.id)}" aria-expanded="${on}"><span class="badge-s ${b === 'crit' ? 'warn' : b} pl-st">${l}</span><span class="st-n"><b>${esc(e.title)}</b><span class="mut">${esc(e.symbol)}${e.strategy ? ` · strategy` : ''} · ${PL_STAGE[e.stage][2] ? `review ${plDate(e.review_on)}` : plDate(e.updated)}</span></span>${flag ? `<span class="badge-s warn">${flag}</span>` : ''}</button>${on ? plDetail(e) : ''}</div>`; };
+    box.innerHTML = `<div class="pl-track">${['idea', 'watch', 'ready', 'pilot'].map(k => `<div class="pl-step"><b>${open.filter(e => e.stage === k).length}</b><span>${PL_STAGE[k][0]}</span><span class="mut">${PL_STAGE[k][2]}</span></div>`).join('')}</div>
+      ${open.length ? `<div class="st-list">${open.map(row).join('')}</div>` : `<p class="mut">No open ideas yet. The agent files ideas here with their logic and the best argument against them. The dashboard then checks each one before it can move on.</p>`}
+      <button class="btn primary" id="pl-run" style="margin-top:14px">${due ? `Review ${plural(due, 'idea')} and look for new ones` : 'Run the pipeline with the agent'}</button>
+      ${done.length ? `<details class="pl-done" ${AG.plDone ? 'open' : ''}><summary>${plural(done.length, 'idea')} rejected or closed</summary><div class="st-list">${done.map(row).join('')}</div></details>` : ''}`;
+    $$('[data-pl]', box).forEach(b => b.addEventListener('click', () => { AG.plOpen = AG.plOpen === b.dataset.pl ? null : b.dataset.pl; drawPipeline(); $(`[data-pl="${b.dataset.pl}"]`)?.focus(); }));
+    const dn = $('.pl-done', box); if (dn) dn.addEventListener('toggle', () => { AG.plDone = dn.open; });
+    $('#pl-run', box).addEventListener('click', () => agAsk(AG_PROMPTS[0][1]));
+    $$('[data-pl-ask]', box).forEach(b => b.addEventListener('click', () => { const e = all.find(x => x.id === b.dataset.plAsk); agAsk(`Review the idea "${e.title}" (${e.id}) in my research pipeline. Check its kill rule and what changed, make the strongest case against it, then move it as far as the evidence allows.`); }));
+    $$('[data-pl-drop]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm('Drop this idea? It stays in the list with its history.')) return; try { await agPost('/api/agent/pipeline/dismiss', { id: b.dataset.plDrop }); } catch (e) { toast('Could not drop the idea', true); } loadPipeline(); }));
+  }
+  async function loadPipeline() { try { AG.pipeline = (await agGet('/api/agent/pipeline')).ideas; AG.plErr = false; } catch (e) { AG.plErr = true; } drawPipeline(); }
+
   const AG_PROMPTS = [
+    ['Run the pipeline', 'Run my research pipeline. First review every idea that is due. If the pipeline is empty, look in the journal for open buy ideas that still make sense and are not done yet, and file only those. Then look for at most two new ideas that address what my portfolio actually lacks, argue against each one, file the ones that survive, and move each open idea as far as the evidence allows. End with what is ready for my decision, what you rejected and why, and what we wait for.'],
     ['Trade ideas', 'Give me this month’s trade ideas. Start from the Next-trades framework, test the best candidates and any better instruments you can find with analyze_security, check fundamentals and recent news, respect my cash buffer and rebalancing targets, and log each idea.'],
     ['New strategy', 'Develop one new investment strategy for my portfolio from economic logic, not from what went up. Start with what my portfolio lacks, write down a few candidate mechanisms with who is on the other side of each, drop the weak ones, then test the best one or two with test_strategy. Argue against the survivor, and give me a pilot size with kill criteria, or tell me plainly that nothing is good enough.'],
     ['Weakest holding', 'Deep-dive my weakest holding on fundamentals and quant combined. Is the thesis still intact? Hold, top up or trim, and why?'],

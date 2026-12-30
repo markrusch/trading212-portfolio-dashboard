@@ -36,6 +36,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Risk** | Value at risk, expected shortfall, drawdowns, volatility, risk contribution per holding, stress tests and a scenario builder. |
 | **Factor analysis** | CAPM, Fama-French and momentum loadings with confidence intervals and return attribution. |
 | **Look-through** | Country, sector and currency exposure underneath your ETFs, with country risk premiums. |
+| **Research pipeline** | Ideas move from idea to watch, ready and pilot. The dashboard reruns the evidence at each step and refuses ideas that fail, whatever the agent thinks. Every idea comes back for review. |
 | **Strategy lab** | Investment strategies that start from economic logic and must survive six hard tests on decades of data. Shows what failed, too. |
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
 | **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
