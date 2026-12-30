@@ -4,7 +4,7 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2445c8)](requirements.txt)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-2445c8)](LICENSE)
 
-A self-hosted dashboard that shows retail investors what they own, how it has really performed and where the risk sits. It connects to a Trading 212 account through the official API and runs on your own computer. It cannot place trades.
+A self-hosted dashboard that shows retail investors what they own, how it has really performed and where the risk sits, with an AI research agent that investigates ideas against your actual portfolio. It connects to a Trading 212 account through the official API and runs on your own computer. It cannot place trades.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
@@ -39,7 +39,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
 | **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
 | **Daily email** | Optional summary with the full dashboard attached as a single offline HTML file. |
-| **Research agent** | Optional. Asks Claude to research ideas against your portfolio, with a cost limit per question. |
+| **Research agent** | Researches companies, funds and trade ideas in the context of what you already own. Optional, [see below](#research-agent). |
 
 | Performance | Risk |
 |---|---|
@@ -48,6 +48,18 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | ![Factors page](docs/images/factors.png) | ![Quant page with the trade planner](docs/images/quant.png) |
 
 See [docs/features.md](docs/features.md) for every page.
+
+## Research agent
+
+Ask a question such as "What is my weakest holding?" or "Would this ETF improve my portfolio?" The agent, built on Claude, plans the research, runs the analysis and answers with its evidence and the main risks.
+
+- **Knows your portfolio.** It works from your holdings, risk, factor exposures, cash buffer and rebalancing targets.
+- **Does the analysis.** It can test how a security would fit alongside your holdings, read financial statements, run a discounted cash flow valuation, compare peers and search the web for recent news.
+- **Shows its work.** Answers can include charts, and in-depth research is saved as a report.
+- **Keeps a record.** It remembers your preferences and logs its ideas with that day's prices, so you can review its past calls.
+- **Leaves you in control.** It cannot trade. It can update your targets and trade plan when you agree, and you can undo each change.
+
+The agent needs your own Anthropic API key, and usage is billed to you. You set a cost limit per question. It is not available in demo mode. Like any AI system it can be wrong, so check its conclusions before acting on them. [Set it up](docs/configuration.md#research-agent).
 
 ## Connect your account
 
