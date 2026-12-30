@@ -362,7 +362,7 @@ def delete_thread(tid: str) -> bool:
 def _tools(cfg: dict) -> list[dict]:
     # Strict tools compile into one grammar with a size limit; the write tools (large nested schemas) stay non-strict and
     # are validated server-side in plan_tools.py instead, which keeps the grammar under the API's limit.
-    loose = {"set_rebalance_rule", "set_rebalance_group", "set_trade_plan", "test_strategy", "file_idea", "move_idea"}
+    loose = {"set_rebalance_rule", "set_rebalance_group", "set_trade_plan", "test_strategy", "file_idea", "move_idea", "get_pipeline", "get_strategy_lab"}
     tools = [{**t, "strict": t["name"] not in loose, "eager_input_streaming": True} for t in RT.all_tools()]
     tools.append({"type": "memory_20250818", "name": "memory"})
     if cfg.get("web_search", True):
