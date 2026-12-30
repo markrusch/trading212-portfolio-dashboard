@@ -175,6 +175,7 @@ def build_payload(r: dict) -> dict:
         "quant": {"garch": r.get("garch"), "erp": 0.043, "inflation": 0.02,
                   "candidates": [{**c, "key": "C:" + c["symbol"], "first": first_real.get(c["symbol"])}
                                  for c in (r.get("candidates") or [])]},
+        "strategies": r.get("strategies"),
         "country": country_rows, "country_summary": r["country_summary"],
         "sector": r["sector"].to_dict(), "econ_currency": r["econ_currency"].to_dict(),
         "listing_currency": r["listing_currency"].to_dict(),

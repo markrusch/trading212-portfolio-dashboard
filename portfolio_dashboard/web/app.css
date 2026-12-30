@@ -582,3 +582,16 @@ table.ag-tbl { margin: 4px 0 12px; font-size: 13px; } table.ag-tbl th { white-sp
 tr.grp td { background: var(--card2); }
 table.plan-months td, table.plan-months th { white-space: nowrap; }
 table.plan-months tr.sel td { background: var(--brand-soft); }
+
+/* strategy lab */
+.st-list { display: grid; gap: 8px; }
+.st { border: 1px solid var(--line); border-radius: var(--r-md); overflow: hidden; }
+.st-h { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border: 0; background: none; color: var(--ink); font: inherit; text-align: left; cursor: pointer; }
+.st-h:hover, .st.on .st-h { background: var(--card2); }
+.st-n { flex: 1; min-width: 0; } .st-n, .st-e { display: grid; gap: 1px; } .st-e { text-align: right; }
+.st-h .mut { font-size: 12.5px; }
+.st-body { padding: 14px 16px 16px; line-height: 1.6; } .st-body p { margin: 0 0 10px; }
+.st-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-bottom: 8px; }
+.st-tests td { white-space: normal; vertical-align: top; } .st-tests td:first-child { width: 24px; font-weight: 700; }
+.st-sub { font-size: 14px; margin: 18px 0 6px; }
+@media (max-width: 800px) { .st-cols { grid-template-columns: 1fr; gap: 6px; } }

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Strategy lab on the Ideas page: seven strategies with their economic logic, tested on decades of data after costs
+- The research agent can design strategies and must pass the same tests
+- Suggestions no longer use past returns as an argument
 - The research agent works in demo mode, with storage kept separate from the live account
 - Fixed dropped connections on some requests on Windows
 

@@ -548,7 +548,45 @@ TOOLS = [
          "symbols": {"type": "array", "items": {"type": "string"}}, "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
          "review_in_days": {"type": "integer"}, "amount_eur": {"type": "number"}},
          "required": ["title", "thesis", "action", "symbols", "confidence", "review_in_days", "amount_eur"], "additionalProperties": False}},
+    {"name": "get_strategy_lab",
+     "description": "The dashboard's strategy lab: every strategy with its economic logic, rule, test results on decades of factor data, "
+                    "verdict (supported / promising / rejected), how much of it the investor already holds, matching funds, and the "
+                    "strategies you tested before. Read this before proposing or testing a strategy.",
+     "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
+    {"name": "test_strategy",
+     "description": "Test a strategy YOU designed on decades of daily factor returns, after costs, against a fair rival. Building blocks: "
+                    "long-only tilts to size, value, profitability and investment (0 = none, 0.35 = a typical factor fund, max 0.7) and one "
+                    "optional overlay. Momentum is not available by design. Every distinct attempt is logged and raises the evidence bar for "
+                    "all strategies, so reason first and test only ideas you believe; do not tweak settings until something passes.",
+     "input_schema": {"type": "object", "properties": {
+         "name": {"type": "string"},
+         "logic": {"type": "string", "description": "Why the return should exist: the risk being paid for or the mistake being exploited"},
+         "other_side": {"type": "string", "description": "Who loses or pays, and why they keep doing it"},
+         "kill": {"type": "string", "description": "What observation would prove the idea wrong"},
+         "size_tilt": {"type": "number"}, "value_tilt": {"type": "number"}, "profitability_tilt": {"type": "number"},
+         "investment_tilt": {"type": "number", "description": "Towards companies that invest conservatively"},
+         "overlay": {"type": "string", "enum": ["none", "volatility", "dip_reserve"]},
+         "volatility_target": {"type": "number", "description": "For the volatility overlay, e.g. 0.12; otherwise 0"},
+         "reserve": {"type": "number", "description": "For dip_reserve: share kept in cash until -10/-20/-30%, e.g. 0.2; otherwise 0"}},
+         "required": ["name", "logic", "other_side", "kill", "size_tilt", "value_tilt", "profitability_tilt", "investment_tilt",
+                      "overlay", "volatility_target", "reserve"], "additionalProperties": False}},
 ]
+
+
+def get_strategy_lab() -> dict:
+    lab = report().get("strategies")
+    if not lab:
+        return {"error": "the strategy lab is not in the latest report; refresh the dashboard"}
+    from . import strategies as ST
+    return {**lab, "strategies": [{k: v for k, v in s.items() if k != "curve"} for s in lab["strategies"]],
+            "tries": ST.total_tries(), "bar_t": ST.required_t(ST.total_tries()), "trials": ST.read_trials()[::-1][:20],
+            "notes": "alpha is per year after costs versus a rival with the same market exposure. plan_edge is the haircut figure to use "
+                     "for planning. Regions overlap (Developed contains the US and Europe). fit.have = share of the target tilt already held."}
+
+
+def test_strategy(args: dict) -> dict:
+    from . import strategies as ST
+    return ST.test_custom(args, CACHE_DIR, load_settings().factor_region)
 
 
 def all_tools() -> list[dict]:
@@ -609,6 +647,10 @@ def run_tool(name: str, args: dict) -> tuple[str, bool, list]:
             out = get_market_and_risk_context()
         elif name == "get_research_journal":
             out = get_research_journal(bool(args.get("evaluate", True)), int(args.get("limit") or 30))
+        elif name == "get_strategy_lab":
+            out = get_strategy_lab()
+        elif name == "test_strategy":
+            out = test_strategy(args)
         elif name == "log_research_note":
             amt = args.get("amount_eur")
             out = log_research_note(args["title"], args["thesis"], args["action"], args.get("symbols"), args.get("confidence", "medium"),

@@ -2,13 +2,14 @@
 factor loadings, country risk and activity."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from typing import Callable
 
 import numpy as np
 import pandas as pd
 
-from . import countries, factors, fundamentals as FU, history as H, marketdata as md, quant as Q, risk, spending as SP
+from . import countries, factors, fundamentals as FU, history as H, marketdata as md, quant as Q, risk, spending as SP, strategies as ST
 from .config import CACHE_DIR, DATA_DIR, Settings
 from .trading212 import Trading212Client
 
@@ -353,6 +354,19 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
     except Exception as exc:
         notes.append(f"Factor analysis failed: {exc}")
 
+    step("Testing investment strategies on long-run data")
+    strategy_lab = None
+    try:
+        # Only funds built to carry a factor. Broad indices, gold and bonds can show factor loadings by accident in three
+        # years of data, and momentum funds are left out by design.
+        built_for = re.compile(r"value|quality|small|profitab|dividend|multi-?factor", re.I)
+        funds = {h["symbol"]: h["name"] for h in holdings if h["symbol"] and h["type"] == "ETF" and built_for.search(h["name"])}
+        funds |= {c["symbol"]: n for n, c in candidates.items() if c.get("group") == "Factor" and c["symbol"] not in funds}
+        funds = {s: n for s, n in funds.items() if "momentum" not in n.lower()}
+        strategy_lab = ST.build(CACHE_DIR, settings.factor_region, factor_res, funds, b)
+    except Exception as exc:
+        notes.append(f"Strategy lab failed: {exc}")
+
     # 6. Countries, sectors, currencies ------------------------------------------------------
     step("Country look-through and country risk")
     info = md.security_info(syms, data_dir / "security_info.json")
@@ -522,7 +536,7 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
         "cand_returns": cand_rets, "cand_weekly": cand_weekly, "bench_weekly": bench_weekly,
         "candidates": [{"name": n, "symbol": c["symbol"], "group": c.get("group", "Other")}
                        for n, c in candidates.items() if c["symbol"] in cand_syms],
-        "garch": garch, "quant_factors": quant_fac, "fundamentals": fund_data,
+        "garch": garch, "quant_factors": quant_fac, "strategies": strategy_lab, "fundamentals": fund_data,
         "prices_raw": raw, "sym_ccy": sym_ccy,
         "rolling_vol": risk.rolling_vol(port), "rolling_vol_bench": risk.rolling_vol(b),
         "drawdown": risk.drawdown(port), "factors": factor_res,

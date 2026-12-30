@@ -72,7 +72,7 @@
   // ---------------------------------------------------------------- rendering of one conversation
   const TOOL_LABEL = { get_portfolio_overview: ['Portfolio', '◧'], get_framework_snapshot: ['Framework', '◎'], analyze_security: ['Analyse', '⚖'],
     search_securities: ['Find', '⌕'], get_holding_detail: ['Holding', '◫'], get_market_and_risk_context: ['Risk context', '≈'], get_research_journal: ['Journal', '☰'],
-    log_research_note: ['Log idea', '✎'], memory: ['Memory', '◆'], web_search: ['Web search', '⌕'], web_fetch: ['Read page', '↗'],
+    log_research_note: ['Log idea', '✎'], get_strategy_lab: ['Strategy lab', '⚗'], test_strategy: ['Test strategy', '⚗'], memory: ['Memory', '◆'], web_search: ['Web search', '⌕'], web_fetch: ['Read page', '↗'],
     code_execution: ['Filter results', '⚙'], bash_code_execution: ['Filter results', '⚙'], text_editor_code_execution: ['Filter results', '⚙'],
     get_financials: ['Financials', '▤'], dcf_valuation: ['DCF', '≋'], compare_peers: ['Peers', '⇆'], get_analyst_view: ['Analysts', '◉'],
     plot_price_history: ['Chart', '📈'], plot_fundamentals: ['Chart', '📊'], plot_data: ['Chart', '📊'], save_research_report: ['Report', '▣'] };
@@ -81,7 +81,7 @@
     if (name === 'memory') return `${inp.command || ''} ${inp.path || inp.old_path || ''}`;
     if (name === 'web_search') return inp.query || '';
     if (name === 'web_fetch') return inp.url || '';
-    return inp.symbol || inp.query || inp.identifier || inp.section || inp.title || '';
+    return inp.symbol || inp.query || inp.identifier || inp.section || inp.title || inp.name || '';
   };
   function partHtml(p) {
     if (p.kind === 'text') return `<div class="ag-text">${mdToHtml(p.text)}</div>`;
@@ -330,6 +330,7 @@
 
   const AG_PROMPTS = [
     ['Trade ideas', 'Give me this month’s trade ideas. Start from the Next-trades framework, test the best candidates and any better instruments you can find with analyze_security, check fundamentals and recent news, respect my cash buffer and rebalancing targets, and log each idea.'],
+    ['New strategy', 'Develop one new investment strategy for my portfolio from economic logic, not from what went up. Start with what my portfolio lacks, write down a few candidate mechanisms with who is on the other side of each, drop the weak ones, then test the best one or two with test_strategy. Argue against the survivor, and give me a pilot size with kill criteria, or tell me plainly that nothing is good enough.'],
     ['Weakest holding', 'Deep-dive my weakest holding on fundamentals and quant combined. Is the thesis still intact? Hold, top up or trim, and why?'],
     ['Company deep-dive', 'Run a full equity research deep-dive on the largest single company I own through my ETFs: business quality, valuation (peers, DCF and reverse DCF), estimate revisions and news, portfolio fit, bear/base/bull scenarios, with charts. Save it as a report.'],
     ['Close my gaps', 'Find UCITS ETFs available on Trading 212 that close my biggest factor and fundamental gaps versus the target (profitability, investment, market beta, ROE) without chasing momentum. Compare the 3 best.'],

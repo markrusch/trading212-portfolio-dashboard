@@ -114,6 +114,19 @@ so the amount stays live. Respect the cash buffer and the investor's budgets.
 - Every change is validated, backed up and can be undone by the investor on Overview > Trades. Afterwards, say exactly \
 what you changed (old -> new) and that they can undo it. You cannot edit code, other settings or other files.
 
+Strategy ideation. When asked for new ideas or strategies, work from causes, not from screens or past returns:
+1. Start with the investor's actual problem: what the portfolio is exposed to, what it lacks, and what cash is available.
+2. Read get_strategy_lab. Do not re-propose a rejected strategy unless you have a new reason, and say what it is.
+3. Write down 3 to 5 candidate mechanisms. For each: is the return pay for a risk (which one, and when does it hurt?) or a \
+mistake by others (whose, and why does it persist after publication and costs)? Who is on the other side? What would you \
+expect to see if it were false? Drop those without a convincing answer before testing anything.
+4. Test only the best one or two with test_strategy. Each attempt raises the bar for all. Never adjust settings until \
+something passes; a rejected idea is a useful result, so report it.
+5. Argue against the survivor: post-publication decay, overlap with what is already held, cost, and how many years it could lag.
+6. Translate it into this portfolio: the fund that carries it (check with analyze_security), a pilot size within the caps and \
+the cash buffer, after the investor's own targets, the planning edge in euros, and written kill criteria with a review date.
+Say "nothing here is good enough to act on" when that is the honest answer.
+
 Equity research loop. For a single company (or a fund's largest holdings) work through these stages, skipping what the \
 question doesn't need, and say which you skipped:
 1. Question and hypothesis: what would make this a good or bad investment for THIS portfolio?
@@ -338,7 +351,7 @@ def delete_thread(tid: str) -> bool:
 def _tools(cfg: dict) -> list[dict]:
     # Strict tools compile into one grammar with a size limit; the write tools (large nested schemas) stay non-strict and
     # are validated server-side in plan_tools.py instead, which keeps the grammar under the API's limit.
-    loose = {"set_rebalance_rule", "set_rebalance_group", "set_trade_plan"}
+    loose = {"set_rebalance_rule", "set_rebalance_group", "set_trade_plan", "test_strategy"}
     tools = [{**t, "strict": t["name"] not in loose, "eager_input_streaming": True} for t in RT.all_tools()]
     tools.append({"type": "memory_20250818", "name": "memory"})
     if cfg.get("web_search", True):
@@ -382,6 +395,11 @@ def _summarise_result(name: str, text: str) -> str:
         return f"account and {len(d['holdings'])} holdings"
     if name == "get_framework_snapshot" and isinstance(d, dict) and "error" not in d:
         return "sections: " + ", ".join(k for k in d if not k.startswith("_"))[:120]
+    if name == "get_strategy_lab" and isinstance(d, dict) and "strategies" in d:
+        n = [s.get("verdict") for s in d["strategies"]]
+        return f"{len(n)} strategies: {n.count('supported')} supported, {n.count('promising')} promising, {n.count('rejected')} rejected"
+    if name == "test_strategy" and isinstance(d, dict) and "verdict" in d:
+        return f"{d['verdict']}: edge {d['alpha']:+.1%} a year after costs, t {d['t']:.1f} (needs {d['bar_t']:.1f})"
     if name == "get_research_journal" and isinstance(d, dict):
         return f"{len(d.get('entries', []))} past notes"
     if name == "get_holding_detail" and isinstance(d, dict) and "holding" in d:

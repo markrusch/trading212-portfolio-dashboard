@@ -49,7 +49,11 @@ A page-by-page reference. Everything also works with `--demo`. The research agen
 - **Countries**: look-through exposure map (exposure / country risk premium / equity risk premium), region and sovereign-rating breakdowns, exposure vs country risk, full Damodaran country risk table, economic vs listing currency, sectors.
 - **Savings**: net saving per month with 3-month average and trend, money in vs out, cumulative savings, card spending by bucket (groceries, eating out, holidays & travel, transport, clothing, …), detected trips, top merchants, every card payment (searchable), and transfers to/from the **CFD account**.
 - **Activity**: monthly deposits/withdrawals/CFD transfers, investing, interest and dividends, all trades, realised P/L per position (open and closed), dividends.
-- **Ideas**: data-driven suggestions to lower risk for the return you get, plus a **portfolio lab**: pick a preset (e.g. 70% global core + 30% current) or type target weights and compare return, volatility, Sharpe, drawdown and VaR against the current mix, with the trades needed to get there.
+- **Ideas**: a strategy lab, housekeeping checks and a portfolio lab.
+  - *Strategy lab*: seven investment strategies. Each states why the return should exist, who is on the other side and when to stop. Each is then simulated on decades of data after costs and judged on six tests: it beats a fair rival, still works after publication, works in several regions, does not depend on exact settings, is not momentum in disguise, and survives a bar that rises with the number of ideas tried. Rejected strategies stay visible. A pilot size is suggested only for a supported strategy, from cash above your buffer and after your own rebalancing targets.
+  - The research agent can design a strategy and run it through the same tests. It must explain the logic first, and every attempt counts.
+  - *Housekeeping*: risk hotspots, overlapping funds, spare cash and fund costs.
+  - *Portfolio lab*: pick a preset or type target weights and compare return, volatility, Sharpe, drawdown and VaR against the current mix, with the trades needed to get there.
 - **Method**: data sources, how each number is calculated, notes from the latest run.
 
 ## How the account history is rebuilt

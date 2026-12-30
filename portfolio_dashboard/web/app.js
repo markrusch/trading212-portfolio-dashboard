@@ -1383,23 +1383,17 @@
   function recommendations() {
     const out = []; const a = D.account; const hs = D.holdings; const inv = a.invested;
     const P = labPresets(); const win = '3Y';
-    const cur = labMetrics(labSeries(P.current[1]), win), c70 = labMetrics(labSeries(P.core70[1]), win), cur1 = labMetrics(labSeries(P.current[1]), '1Y'), c701 = labMetrics(labSeries(P.core70[1]), '1Y');
+    const cur = labMetrics(labSeries(P.current[1]), win), c70 = labMetrics(labSeries(P.core70[1]), win);
     const isCore = h => /\b(WORLD|ACWI|US)\)/.test(h.country_method || '') && !/small|semicon|robot/i.test(h.name);
     const coreW = sum(hs.filter(isCore).map(h => h.weight));
     const rm = riskModel('3Y');
-    if (cur && c70) {
-      const volCut = 1 - c70.vol / cur.vol;
-      out.push({ lvl: 'warn', title: `Build a global core: about ${F.pct(volCut, 0)} less volatility for similar risk-adjusted return`,
-        body: `Broad funds (MSCI World, S&P 500) are only <b>${F.pct(coreW, 0)}</b> of your holdings; the rest are sector, theme and single-country bets. Holding 70% in one global index fund (e.g. MSCI ACWI / FTSE All-World) with the current funds as a 30% satellite would have had volatility <b>${F.pct(c70.vol)}</b> instead of ${F.pct(cur.vol)} over 3 years, max drawdown ${F.pct(c70.mdd)} vs ${F.pct(cur.mdd)}, and return ${F.pct(c70.annRet, 1)} vs ${F.pct(cur.annRet, 1)} a year (Sharpe ${F.num(c70.sharpe)} vs ${F.num(cur.sharpe)}). Over the last 12 months the core version did better on both counts: ${F.pct(c701?.annRet, 1)} vs ${F.pct(cur1?.annRet, 1)} return at ${F.pct(c701?.vol)} vs ${F.pct(cur1?.vol)} volatility.`, preset: 'core70' });
-    }
+    if (cur && c70 && coreW < 0.6 && c70.vol < cur.vol * 0.97) out.push({ lvl: 'warn', title: `Build a global core: about ${F.pct(1 - c70.vol / cur.vol, 0)} less volatility`,
+      body: `Broad funds are <b>${F.pct(coreW, 0)}</b> of your holdings; the rest are narrower bets. With 70% in one global index fund and your current funds as the other 30%, volatility over the last 3 years would have been <b>${F.pct(c70.vol)}</b> instead of ${F.pct(cur.vol)}, and the deepest fall ${F.pct(c70.mdd)} instead of ${F.pct(cur.mdd)}. Risk is the argument here; which mix returned more in 3 years says little about the next 10.`, preset: 'core70' });
     if (rm) {
-      const rows = rm.rows.map(r => { const sym = r.sym; const sl = slice('holdings', '3Y'); const ar = sl.idx.map(i => D.series.assets[sym][i]).filter(ok); return { ...r, ann: ar.length > 100 ? (1 + compound(ar)) ** (TD / ar.length) - 1 : NaN }; });
+      const rows = rm.rows;
       const hot = rows.filter(r => r.share > 0.1 && r.share / r.w > 1.3).sort((x, y) => y.share - x.share);
-      const poor = rows.filter(r => r.share > 0.08 && ok(r.ann) && r.ann < 0.05).sort((x, y) => y.share - x.share);
       if (hot.length) out.push({ lvl: 'warn', title: `Trim the risk hotspot${hot.length > 1 ? 's' : ''}: ${hot.map(r => esc(shortOf(r.sym))).join(', ')}`,
         body: hot.map(r => `<b>${esc(shortOf(r.sym))}</b> is ${F.pct(r.w, 0)} of holdings but ${F.pct(r.share, 0)} of portfolio risk (volatility ${F.pct(r.vol, 0)} a year)`).join('; ') + '. Halving such a position cuts portfolio risk by more than its weight; keep it as a deliberate satellite with a size cap (e.g. 5%).' });
-      if (poor.length) out.push({ lvl: 'info', title: `Review positions that carry a lot of risk without paying for it`,
-        body: poor.map(r => `<b>${esc(shortOf(r.sym))}</b>: ${F.pct(r.share, 0)} of risk, ${F.pct(r.ann, 1, true)} a year over 3 years`).join('; ') + '. Past returns don\'t predict future ones, but a position this volatile needs a clear reason to be this large.' });
       const pairs = [];
       for (let i = 0; i < rm.syms.length; i++) for (let j = i + 1; j < rm.syms.length; j++) if (rm.corr[i][j] > 0.85) pairs.push([rm.syms[i], rm.syms[j], rm.corr[i][j]]);
       if (pairs.length) out.push({ lvl: 'info', title: 'Several funds move almost in lockstep',
@@ -1407,7 +1401,7 @@
     }
     const tiny = hs.filter(h => h.weight < 0.025);
     if (tiny.length >= 2) out.push({ lvl: 'info', title: `${tiny.length} positions under 2.5% barely move the needle`,
-      body: `${tiny.map(h => esc(h.short) + ' ' + F.pct(h.weight, 1)).join(', ')}. Together ${F.pct(sum(tiny.map(h => h.weight)), 0)} of holdings. If you want these markets, one emerging-markets fund (MSCI EM IMI) holds all of them at market weights; your EM small-cap fund already covers several.` });
+      body: `${tiny.map(h => esc(h.short) + ' ' + F.pct(h.weight, 1)).join(', ')}. Together ${F.pct(sum(tiny.map(h => h.weight)), 0)} of holdings. Either give each one a size that matters or fold it into a broader fund.` });
     const sv = D.savings;
     if (sv) {
       const cp = cashPlan(); const spend = cp.spend, buffer = cp.buffer, excess = cp.spare; const bm = S.bufMonths;
@@ -1421,10 +1415,72 @@
     }
     const ff = D.factors.models['FF5 + Momentum'];
     if (ff && Math.abs(ff.alpha_t) < 2) out.push({ lvl: 'good', title: 'The tilts have not produced reliable extra return',
-      body: `After adjusting for market, size, value, profitability, investment and momentum, alpha is ${F.pct(ff.alpha_ann, 1, true)} a year with t-stat ${F.num(ff.alpha_t, 1)} (not significant), and ${F.pct(1 - ff.r2, 0)} of the variance is stock-specific noise. That's the usual result for theme/sector picks: more risk, no dependable payoff.` });
-    out.push({ lvl: 'info', title: 'Costs: thematic funds charge more than a global index',
-      body: 'Theme, small-cap and single-country ETFs typically cost around 0.35–0.65% a year, while broad global index funds cost about 0.1–0.2%. Check each fund\'s TER in the app; on €30k, a 0.3% difference is ~€90 a year, compounding.' });
+      body: `After adjusting for market, size, value, profitability, investment and momentum, alpha is ${F.pct(ff.alpha_ann, 1, true)} a year with t-stat ${F.num(ff.alpha_t, 1)} (not significant), and ${F.pct(1 - ff.r2, 0)} of the variance is stock-specific noise. That is the usual result: a few years of data rarely prove skill.` });
+    const ter = fundAgg(D.series.weights).ter;
+    if (ok(ter) && ter > 0.0025) out.push({ lvl: 'info', title: `Your funds cost ${F.pct(ter, 2)} a year on average`,
+      body: `That is about <b>${F.money(ter * inv)}</b> a year on your holdings. Broad index funds cost roughly 0.1–0.2%. A higher fee is only worth paying for an exposure with its own reason to exist, like the strategies above.` });
     return out;
+  }
+  const ST_V = { supported: ['good', '✓', 'Supported'], promising: ['warn', '~', 'Promising'], rejected: ['crit', '✕', 'Rejected'] };
+  const ST_F = { SMB: 'size', HML: 'value', RMW: 'profitability', CMA: 'investment' };
+  function strategyAction(s) { // what the strategy means for this portfolio: your own targets and cash buffer always come first
+    const inv = D.account.invested, cp = cashPlan(), n = s.now || {}, f = s.fit;
+    if (s.verdict === 'rejected') {
+      const extra = s.kind === 'vol' && ok(n.equity_share) ? ` For reference, the rule would hold ${F.pct(n.equity_share, 0)} equities today (volatility ${F.pct(n.volatility, 0)}).`
+        : s.kind === 'dip' && ok(n.drawdown) ? ` For reference, ${esc(D.meta.default_benchmark)} is ${F.pct(Math.abs(n.drawdown), 1)} below its three-year high.`
+          : s.kind === 'contrarian' && n.laggards ? ` For reference, the laggards are now ${n.laggards.map(k => ST_F[k]).join(' and ')}.` : '';
+      return ['info', `<b>No trade.</b> The logic sounds reasonable, but the evidence does not support paying for it.${extra}`];
+    }
+    if (s.kind === 'assets') {
+      const held = g => sum((D.quant?.candidates || []).filter(c => c.group === g).map(c => D.series.weights[c.symbol] || 0));
+      return ['info', `This changes your whole mix, so decide it as a target rather than a trade. You hold about <b>${F.pct(held('Bonds'), 0)}</b> bonds and <b>${F.pct(held('Gold'), 0)}</b> gold (known funds only), against 25% and 15% in the rule. A smaller version keeps the logic at lower cost to expected return.`];
+    }
+    if (!f) return ['info', 'Your factor loadings are not available, so the fit cannot be judged.'];
+    if (s.verdict === 'promising') return ['info', `<b>Watch, don't buy yet.</b> It misses ${Object.values(s.tests).filter(v => v !== true).length} of the 6 tests${s.plan_edge < 0.005 ? ', and the edge left to plan on is too small to be worth a trade' : ''}. You have ${F.pct(f.have, 0)} of this tilt now.`];
+    if (f.have >= 0.5) return ['good', `<b>You already have ${F.pct(Math.min(f.have, 9.99), 0)} of this tilt.</b> No trade needed.`];
+    const first = (D.rebalance || []).filter(r => r.status !== 'in band' && r.action === 'Buy' && r.trade_value);
+    const fund = f.funds.find(x => { const p = policyOf(x.symbol); return !p || p.status !== 'in band'; });
+    if (!f.funds.length) return ['info', 'None of the funds in your list clearly carries this tilt. Add candidates under <code>[analysis.candidates]</code> or ask the agent to find one.'];
+    if (!fund) return ['info', 'The matching funds are inside your own target bands, so your rules say to leave them alone.'];
+    const need = fund.share > 0.55 ? inv * (0.5 - f.have) / (fund.share - 0.5) : Infinity;
+    const reserved = sum(first.map(r => Math.abs(r.trade_value))), free = Math.max(0, cp.investable - reserved);
+    const pilot = Math.floor(Math.min(need, 0.05 * inv, free) / 50) * 50;
+    const why = `You have ${F.pct(f.have, 0)} of this tilt now. <b>${esc(fund.name)}</b> (${esc(fund.symbol)}) ${fund.share >= 1 ? 'carries the full tilt' : `carries ${F.pct(fund.share, 0)} of it`}.${Object.keys(fund.side_bets).length ? ` It also brings a bet the strategy does not ask for: ${Object.entries(fund.side_bets).map(([k, v]) => `${ST_F[k]} ${F.num(v, 1)}`).join(', ')}.` : ''}`;
+    const order = first.length ? ` Your own targets come first (${first.map(r => esc(r.name)).join(', ')}: ${F.money(reserved)}).` : '';
+    if (pilot < 100) return ['info', `${why}${order} There is no spare cash above your buffer for a pilot now; new savings could build it.`];
+    return ['good', `${why}${order} <b>Pilot: up to ${F.money(pilot)}</b>, at most 5% of your holdings and only from cash above your buffer.`];
+  }
+  function strategyDetail(s) {
+    const L = s.later_is_publication ? `since publication (${s.since})` : 'in the later half of the data';
+    const tests = [
+      ['edge', 'Beats a fair rival after costs', `${F.pct(s.alpha, 1, true)} a year, t ${F.num(s.t, 1)} (needs 2)`],
+      ['later', 'Still worked later', `${F.pct(s.later_alpha, 1, true)} a year ${L}, t ${F.num(s.later_t, 1)}${s.later_alpha > 0 && s.later_t < 2 ? ': positive, but not proof on its own' : ''}`],
+      ['regions', 'Works in several regions', Object.entries(s.regions).map(([k, v]) => `${k} ${F.pct(v.alpha, 1, true)}`).join(' · ')],
+      ['settings', 'Does not depend on exact settings', `positive in ${F.pct(s.settings_positive, 0)} of ${s.settings_n} nearby versions`],
+      ['not_momentum', 'Is not momentum in disguise', `${F.pct(s.alpha_ex_momentum, 1, true)} a year after removing momentum`],
+      ['many_tries', 'Survives the number of ideas tried', `t ${F.num(s.t, 1)} against ${F.num(s.bar_t, 1)} for ${s.tries} strategies`]];
+    const mark = v => (v === true ? '<span class="pos">✓</span>' : v === false ? '<span class="neg">✕</span>' : '<span class="mut">–</span>');
+    const [lvl, act] = strategyAction(s), inv = D.account.invested;
+    return `<div class="st-body"><div class="st-cols"><div>
+        <p><b>Why it should work.</b> ${esc(s.logic)}</p><p><b>Who is on the other side.</b> ${esc(s.other_side)}</p><p><b>Why it persists.</b> ${esc(s.persists)}</p>
+        <p><b>The rule.</b> ${esc(s.rule)}</p><p><b>When to stop.</b> ${esc(s.kill)}</p><p class="note">${esc(s.source)}</p></div>
+      <div><table class="st-tests"><tbody>${tests.map(([k, l, v]) => `<tr><td>${mark(s.tests[k])}</td><td class="l"><b>${l}</b><br><span class="mut">${v}</span></td></tr>`).join('')}</tbody></table></div></div>
+      ${chart('st-curve', 220)}
+      <p class="note">Cumulative edge over the rival at equal market exposure, after costs, ${esc(s.region)} data, ${s.start.slice(0, 4)}–${s.end.slice(0, 4)}. Longest wait for a new high: ${F.num(s.longest_wait, 0)} years. Deepest fall ${F.pct(s.max_dd, 0)}, rival ${F.pct(s.rival_max_dd, 0)}.</p>
+      ${s.plan_edge > 0 && s.verdict !== 'rejected' ? `<p><b>What to plan on:</b> ${F.pct(s.plan_edge, 1)} a year at full size, about ${F.money(s.plan_edge * inv)} on your holdings, give or take ${F.pct(s.te, 1)} in a normal year.${ok(s.years_to_know) ? ` At that rate it would take ${s.years_to_know > 100 ? 'more than 100' : `about ${F.num(s.years_to_know, 0)}`} years of your own results to prove it works.` : ''}</p>` : ''}
+      <div class="verdict ${lvl}"><span class="badge ${lvl}">${{ info: 'i', good: '✓' }[lvl]}</span><div>${act}</div></div>
+      <button class="btn" data-st-ask="${esc(s.id)}" style="margin-top:12px">Challenge this with the agent</button></div>`;
+  }
+  function strategyLab() {
+    const L = D.strategies; if (!L || !L.strategies.length) return card('Strategy lab', '<p class="mut">Not available: the long-run factor data could not be loaded. Refresh to try again.</p>');
+    const n = v => L.strategies.filter(s => s.verdict === v).length;
+    const open = S.strat === undefined ? L.strategies[0].id : S.strat;
+    const trials = L.trials || [];
+    return card('Strategy lab', `<p class="note" style="margin:0 0 12px">Each strategy starts from a reason why the return should exist, then has to pass six tests on decades of data. ${n('supported')} supported, ${n('promising')} promising, ${n('rejected')} rejected. Rejections are shown on purpose: they are ideas you can stop paying for.</p>
+      <div class="st-list">${L.strategies.map(s => { const [b, ic, l] = ST_V[s.verdict]; const on = s.id === open; return `<div class="st ${on ? 'on' : ''}"><button class="st-h" data-st="${esc(s.id)}" aria-expanded="${on}"><span class="badge ${b}">${ic}</span><span class="st-n"><b>${esc(s.name)}</b><span class="mut">${l} · passes ${Object.values(s.tests).filter(v => v === true).length} of 6 tests</span></span><span class="st-e"><b class="${s.alpha > 0 ? 'pos' : 'neg'}">${F.pct(s.alpha, 1, true)}</b><span class="mut">edge a year</span></span></button>${on ? strategyDetail(s) : ''}</div>`; }).join('')}</div>
+      ${trials.length ? `<h3 class="st-sub">Strategies the agent tested</h3><div class="tbl-wrap"><table><thead><tr><th class="l">Idea</th><th class="l">Verdict</th><th>Edge a year</th><th>t</th></tr></thead><tbody>${trials.map(x => `<tr><td class="l wrap-txt"><b>${esc(x.name)}</b><br><span class="mut">${esc(x.logic)}</span></td><td class="l">${(ST_V[x.verdict] || [])[2] || ''}</td><td>${F.pct(x.alpha, 1, true)}</td><td>${F.num(x.t, 1)}</td></tr>`).join('')}</tbody></table></div>` : ''}
+      <button class="btn primary" id="st-new" style="margin-top:14px">Develop a new strategy with the agent</button>
+      <p class="note">Simulated from Fama-French factor returns, which real funds capture only in part; ${F.pct(0.004, 1)} a year is deducted for fees and trading. The regions overlap, bond and gold data start in 2004, and taxes are ignored. These famous ideas were picked with hindsight, so read "supported" as "worth a small, patient position", not as proof.</p>`, `${L.tries} strategies tried so far`);
   }
   function renderIdeas(el) {
     const t = T(); const recs = recommendations(); const P = labPresets();
@@ -1436,7 +1492,8 @@
       : k.startsWith('C:') ? `${esc((D.quant.candidates.find(c => c.key === k) || {}).name || k.slice(2))} <span class="tk">${esc(k.slice(2))}</span>` : esc(shortOf(k)));
     const curW = k => D.series.weights[k] || 0;
     el.innerHTML = `
-      <div class="card" style="margin-bottom:14px"><div class="card-t" style="margin-bottom:6px">Suggestions</div><p class="note" style="margin:0 0 12px">Based on your holdings, 3 years of prices and your account history. These are rules of thumb, not personal advice; past returns don't predict future ones, but volatility and correlations are much more stable than returns.</p>
+      ${strategyLab()}<div class="gap"></div>
+      <div class="card" style="margin-bottom:14px"><div class="card-t" style="margin-bottom:6px">Housekeeping for your portfolio</div><p class="note" style="margin:0 0 12px">Checks on risk, overlap, cash and costs in what you hold now. Rules of thumb, not personal advice.</p>
         <ul class="insights recs">${recs.map(r => `<li><span class="badge ${r.lvl}">${{ info: 'i', warn: '!', good: '✓' }[r.lvl]}</span><div><div class="rec-t">${r.title}</div><div>${r.body}</div>${r.preset ? `<button class="btn" data-preset="${r.preset}" style="margin-top:8px">Try it in the portfolio lab ↓</button>` : ''}</div></li>`).join('')}</ul></div>
       <h2 class="sec" id="lab">Portfolio lab <span class="card-s" style="font-weight:400">change target weights and see how that mix behaved; invested money only, cash excluded</span></h2>
       <div class="controls">${seg('preset', Object.entries(P).map(([k, v]) => [k, v[0]]), S.lab.preset)}<span class="lbl">Window</span>${seg('labWin', [['1Y', '1Y'], ['2Y', '2Y'], ['3Y', '3Y']], S.labWin)}</div>
@@ -1449,6 +1506,14 @@
       </div>
       <div class="gap"></div>
       ${card('Trades to get from now to the target', '<div id="lab-trades" class="tbl-wrap"></div>', `On ${F.money(D.account.invested)} invested · ignores costs and taxes`)}`;
+
+    const st = (D.strategies?.strategies || []).find(x => x.id === (S.strat === undefined ? D.strategies.strategies[0].id : S.strat));
+    if (st) plot('st-curve', [{ x: st.curve.dates, y: st.curve.edge, line: { color: t.s[0], width: 2 }, hovertemplate: '%{x|%b %Y}: %{y:+.1%}<extra></extra>' }],
+      layout({ yaxis: { tickformat: '+.0%' }, shapes: [{ type: 'line', yref: 'paper', y0: 0, y1: 1, x0: st.later_from, x1: st.later_from, line: { color: t.mut, width: 1, dash: 'dot' } }],
+        annotations: [{ x: st.later_from, yref: 'paper', y: 1, text: st.later_is_publication ? 'published' : 'later half', showarrow: false, xanchor: 'left', xshift: 4, font: { size: 11, color: t.mut } }] }));
+    $$('[data-st]', el).forEach(b => b.addEventListener('click', () => { S.strat = b.dataset.st === st?.id ? null : b.dataset.st; const y = scrollY; render(); scrollTo(0, y); }));
+    $$('[data-st-ask]', el).forEach(b => b.addEventListener('click', () => agAsk(`Challenge the strategy "${st.name}" in my strategy lab. Read get_strategy_lab, make the strongest case against it (logic, decay since publication, costs, overlap with what I hold), then say whether a pilot makes sense for my portfolio, with which fund, how much, and when to stop.`)));
+    const sn = $('#st-new', el); if (sn) sn.addEventListener('click', () => agAsk(AG_PROMPTS.find(p => p[0] === 'New strategy')[1]));
 
     const update = () => {
       const w = S.lab.w; const tot = sum(Object.values(w)) || 1;
@@ -1493,6 +1558,8 @@
       <h3>Two views of performance</h3>
       <p><b>Actual account</b> is rebuilt from your order, transaction and dividend history. It is anchored on today's exact quantities and cash, then walks backwards. Returns are time-weighted (deposits and withdrawals don't count as performance) and include cash. The money-weighted return (XIRR) does account for the timing of your deposits.</p>
       <p><b>Current holdings</b> replays today's positions at today's weights over the past ${m.lookback_years} years, using total-return prices. This is the forward-looking view used for risk, so cash is excluded. Holdings with shorter histories are filled with benchmark returns before they listed.</p>
+      <h3>Strategy lab</h3>
+      <p>Strategies are fixed in advance and simulated on daily Fama-French factors, monthly decisions using earlier data only. Costs: 0.4% a year for tilts and 0.15% per trade. Edge is the alpha against a rival with the same market exposure (Newey-West, 6 lags). "Supported" needs all six tests: t of at least 2, a positive edge after publication (or in the later half), in two of three regions, in 80% of nearby settings, after removing momentum, and a t-statistic above a Bonferroni bar that rises with every strategy tried, including the agent's. The planning edge is half the long-run edge, capped at the later one. The share of a tilt you hold comes from your FF5 + Momentum loadings, which are estimates from about three years of data.</p>
       <h3>Risk</h3>
       <p>Volatility, Sharpe, Sortino, drawdowns, beta, tracking error and information ratio use daily returns over the selected window. Historical VaR is the loss exceeded in (1 − confidence) of overlapping n-day periods; parametric VaR assumes normal returns; expected shortfall is the average loss beyond the historical VaR. Risk contributions and correlations use <i>weekly</i> returns, so markets that close at different times don't hide their co-movement. Diversification ratio = weighted average volatility ÷ portfolio volatility.</p>
       <h3>Factors</h3>
