@@ -385,19 +385,54 @@
   // ---------------------------------------------------------------- research pipeline (shown on Ideas)
   const DK_STEP = { queued: ['Not started', 'info'], planned: ['Plan ready', 'info'], perfect: ['Perfect world tested', 'warn'], real: ['Real world tested', 'warn'] };
   const DK_VERDICT = { pursue: ['Worth pursuing', 'good'], not_now: ['Not now', 'warn'], reject: ['Rejected', 'warn'], cannot_test: ['Could not be tested', 'info'] };
-  const topicAsk = (t, plan) => `${plan ? 'Write the test plan for' : 'Develop'} this topic from my research desk (${t.id}): "${t.text}".${t.paper ? ' It comes from a paper I picked.' : ' It is my own idea; find its strongest version.'}${t.note ? ` My note: "${t.note}".` : ''} ${plan ? 'Only write the plan with plan_topic, then show it to me and ask what to change. Do not test yet.' : `${t.plan ? 'Follow the plan that is on the desk.' : 'Plan first.'} Then test it in a perfect world, and only if that passes in the real world. If it is tradeable, find a fund and take it into the pipeline. Record the conclusion.`}`;
+  const topicAsk = (t, plan) => `${plan ? 'Write the test plan for' : 'Develop'} this topic from my research desk (${t.id}): "${t.text}".${t.paper ? ' It comes from a paper I picked.' : ' It is my own. If it states a rule, test exactly that rule first and the variations next to it; if it is a loose idea, find its strongest version.'}${t.note ? ` My note: "${t.note}".` : ''} ${plan ? 'Only write the plan with plan_topic, then show it to me and ask what to change. Do not test yet.' : `${t.plan ? 'Follow the plan that is on the desk.' : 'Plan first.'} Then test it in a perfect world, and only if that passes in the real world. If it is tradeable, find a fund and take it into the pipeline. Record the conclusion.`}`;
   const deskCall = async (what, body) => { try { const r = await agPost('/api/agent/desk/' + what, body); await loadPipeline(); return r; } catch (e) { toast(e.message, true); return null; } };
   const pctA = x => `<b class="${x > 0 ? 'pos' : 'neg'}">${F.pct(x, 1, true)}</b>`;
+  const UNI = { sp500: 'S&P 500', nasdaq100: 'Nasdaq-100', countries: 'Countries', industries: 'US industries', tickers: 'Your list' };
+  const mths = m => (m % 12 === 0 ? plural(m / 12, 'year') : plural(m, 'month'));
+  // A raw rule: buy the N best or worst of a group. Shows the literal version first, then luck, start dates and variations.
+  function rankTable(t) {
+    const p = t.perfect, r = t.real, m = p.main, y = p.years || {}, st = y.starts, c = p.coverage, S = p.spec, one = m.top === 1;
+    const mk = v => (v === true ? '<span class="pos">✓</span>' : v === false ? '<span class="neg">✕</span>' : '<span class="mut">–</span>');
+    const row = (v, l, d) => `<tr><td>${mk(v)}</td><td class="l"><b>${l}</b><br><span class="mut">${d}</span></td></tr>`;
+    const sc = x => (S.signal === 'volatility' ? `${F.pct(x, 1)} a month` : S.signal === 'distance_from_high' ? F.pct(-Math.abs(x), 0, true) : F.pct(x, 0, true));
+    const per = (x, w) => (x ? `${F.pct(x.alpha, 1, true)} a year (t ${F.num(x.t, 1)}) ${w}` : 'too short to judge');
+    const luck = p.best_by_luck <= 0.05, best = p.best, bAsked = best === m || (best.universe === m.universe && best.top === m.top && best.lookback === m.lookback && best.hold === m.hold);
+    const gName = g => `${UNI[g.universe]}, top ${g.top}`, more = (l, b) => `<details class="dk-more"><summary>${l}</summary>${b}</details>`;
+    return `<p class="dk-what"><b>${esc(p.name)}.</b> ${esc(p.description)}. ${UNI[m.universe]}, ${m.start.slice(0, 4)} to ${m.end.slice(0, 4)}.</p>
+      ${y.periods ? `<div class="dk-kpis"><div><span>Your rule${S.hold[0] === 12 && S.lookback[0] === 12 && S.start_month === 1 ? ', each January' : ''}</span><b>${F.pct(y.growth, 1)}</b><small>growth a year, ${plural(y.periods, 'purchase')}</small></div><div><span>Buying the whole group</span><b>${F.pct(y.group_growth, 1)}</b><small>growth a year, same dates</small></div>
+        <div><span>Better than the group</span><b>${y.won} of ${y.periods}</b><small>${plural(y.lost_money, 'time')} it lost money, worst ${F.pct(y.worst, 0, true)}</small></div>${st ? `<div><span>If you had started in another month</span><b>${F.pct(st.low, 0)} to ${F.pct(st.high, 0)}</b><small>a year; ${st.beat_group} of ${st.count} start months beat the group</small></div>` : ''}</div>` : ''}
+      <div class="st-cols"><div><h3 class="st-sub">1. Perfect world ${pctA(m.alpha)}</h3><p class="note">No costs, a new purchase every month so the start date does not matter.</p><table class="st-tests"><tbody>
+        ${row(p.tests.exists, 'The effect exists', `${F.pct(m.alpha, 1, true)} a year over the group at the same market risk, t ${F.num(m.t, 1)} (needs 2)`)}
+        ${row(p.tests.beats_random, 'It is more than lucky picking', `better than ${F.pct(m.beats_random, 0)} of random picks among equally wild ${m.universe === 'countries' ? 'markets' : m.universe === 'industries' ? 'industries' : 'shares'} (needs 95%)`)}
+        ${row(p.tests.compounds, 'Your money really grows faster', `averaged over all start months ${F.pct(m.growth, 1)} a year against ${F.pct(m.group_growth, 1)}, worst fall ${F.pct(m.drawdown, 0)}`)}
+        ${p.grid.length > 1 ? row(null, 'The variations', `${F.pct(p.grid_positive, 0)} of ${p.grid.length} are positive. Best: ${gName(best)}, ${mths(best.lookback)} back, ${mths(best.hold)} held${bAsked ? ' (yours)' : ''}. ${luck ? `Luck alone ${p.best_by_luck < 0.01 ? 'almost never' : 'rarely'} gives a best one this good.` : `Luck alone gives a best one this good in ${F.pct(p.best_by_luck, 0)} of cases.`}`) : ''}
+        ${p.momentum && Math.abs(p.momentum.exposure) >= 0.15 ? row(null, p.momentum.exposure > 0 ? 'It is a momentum bet' : 'It bets against momentum', `without momentum ${F.pct(p.momentum.alpha_without, 1, true)} a year is left, t ${F.num(p.momentum.t_without, 1)}`) : ''}</tbody></table></div>
+      <div><h3 class="st-sub">2. Real world ${r ? pctA(r.alpha) : ''}</h3>${r ? `<p class="note">Compared with an index fund, after ${F.pct(r.cost, 1)} a year for trading and fund costs (assumed).</p><table class="st-tests"><tbody>
+        ${row(r.tests.costs, 'Survives costs', `${F.pct(r.alpha, 1, true)} a year at the same market risk, t ${F.num(r.t, 1)} (needs 2)`)}
+        ${row(r.tests.compounds, 'Beats the index fund', `${F.pct(r.growth, 1)} a year against ${F.pct(r.index_growth, 1)}, worst fall ${F.pct(r.drawdown, 0)} against ${F.pct(r.index_drawdown, 0)}`)}
+        ${row(r.tests.later, 'Still works later', per(r.later, `${r.later_is_publication ? 'after publication' : 'in the later half'}, from ${r.later_from.slice(0, 4)}`))}
+        ${row(r.tests.settings, 'Does not depend on exact settings', r.settings_positive == null ? 'no nearby versions' : `positive in ${F.pct(r.settings_positive, 0)} of nearby versions`)}
+        ${c ? row(r.tests.clean_data, 'Holds where the data is complete', r.clean_data ? per(r.clean_data, `from ${r.clean_data_from.slice(0, 4)}`) : 'never complete enough to tell') : ''}
+        ${row(r.tests.many_tries, 'Survives the number of ideas tried', `t ${F.num(r.t, 1)} against ${F.num(r.bar_t, 1)} for ${r.tries} strategies and variations`)}</tbody></table>
+        ${r.passed ? `<p><b>Plan on ${F.pct(r.plan_edge, 1)} a year</b>, about ${F.money(r.plan_edge * D.account.invested * 0.05)} a year on a 5% position.</p>` : ''}` : `<p class="mut">${p.passed ? 'Not tested yet.' : 'Skipped: your rule shows no skill in a perfect world, so there is nothing to trade.'}</p>`}
+        ${c ? `<p class="note"><b>How complete is the data?</b> ${c.survivors_only ? 'Only companies that exist today, so this looks better than it was.' : `Prices exist for ${F.pct(c.start, 0)} of the real members at the start and ${F.pct(c.end, 0)} now. Missing ones were mostly taken over or went bust, which flatters any rule.`}${p.broad && p.broad.all ? ` Check on all US shares, with every failed company: the ${S.pick === 'highest' ? 'best' : 'worst'} tenth of the past year gave ${F.pct(p.broad.all.alpha, 1, true)} a year beyond the market since ${p.broad.all.start.slice(0, 4)} (t ${F.num(p.broad.all.t, 1)}), before costs and trading monthly.` : ''}</p>` : ''}</div></div>
+      ${(y.rows || []).length ? more('Every purchase', `<div class="scroll"><table><thead><tr><th class="l">Bought</th><th class="l">Pick${one ? '' : 's'}</th><th>${S.signal === 'past_return' ? 'Return before' : 'Signal'}</th><th>Return after</th><th>Whole group</th></tr></thead><tbody>${y.rows.slice().reverse().map(x => `<tr><td class="l">${esc(x.bought)}</td><td class="l">${esc(x.picks.join(', '))}${m.top > 3 ? ', …' : ''}</td><td>${sc(x.score)}</td><td class="${x.return >= x.group ? 'pos' : 'neg'}">${F.pct(x.return, 0, true)}</td><td>${F.pct(x.group, 0, true)}</td></tr>`).join('')}</tbody></table></div>`) : ''}
+      ${p.grid.length > 1 ? more(`All ${p.grid.length} variations`, `<div class="scroll"><table><thead><tr><th class="l">Group</th><th>Look back</th><th>Hold</th><th>Beyond the group</th><th>t</th><th>Growth</th><th>Group</th><th>Beats random</th></tr></thead><tbody>${p.grid.map(g => `<tr><td class="l">${gName(g)}</td><td>${mths(g.lookback)}</td><td>${mths(g.hold)}</td><td class="${g.alpha > 0 ? 'pos' : 'neg'}">${F.pct(g.alpha, 1, true)}</td><td>${F.num(g.t, 1)}</td><td>${F.pct(g.growth, 1)}</td><td>${F.pct(g.group_growth, 1)}</td><td>${F.pct(g.beats_random, 0)}</td></tr>`).join('')}</tbody></table></div>`) : ''}
+      ${(p.notes || []).length ? `<p class="note">${p.notes.map(esc).join('. ')}.</p>` : ''}`;
+  }
   function testTable(t) {
     const p = t.perfect, r = t.real; if (!p) return '';
+    if (p.spec && p.spec.kind === 'rank') return rankTable(t);
     const per = (x, w) => (x ? `${F.pct(x.alpha, 1, true)} (t ${F.num(x.t, 1)}) ${w}` : 'too short to judge'), mk = v => (v === true ? '<span class="pos">✓</span>' : v === false ? '<span class="neg">✕</span>' : '<span class="mut">–</span>');
     const when = x => `${x.later_is_publication ? 'after publication' : 'in the later half'}, from ${x.later_from.slice(0, 4)}`;
     const row = (v, l, d) => `<tr><td>${mk(v)}</td><td class="l"><b>${l}</b><br><span class="mut">${d}</span></td></tr>`;
     return `<p class="dk-what"><b>${esc(p.name)}.</b> ${esc(p.description)}. US data ${p.start.slice(0, 4)} to ${p.end.slice(0, 4)}.</p><div class="st-cols">
-      <div><h3 class="st-sub">1. Perfect world ${pctA(p.alpha)}</h3><p class="note">Long and short, no costs. Is there any alpha?</p><table class="st-tests"><tbody>
+      <div><h3 class="st-sub">1. Perfect world ${pctA(p.alpha)}</h3><p class="note">${p.timing ? 'No costs.' : 'Long and short, no costs.'} Is there any alpha?</p><table class="st-tests"><tbody>
         ${row(p.tests.exists, 'The effect exists', `${F.pct(p.alpha, 1, true)} a year over the market, t ${F.num(p.t, 1)} (needs 2)`)}
         ${row(p.tests.not_momentum, 'It is not momentum', `${F.pct(p.alpha_ex_momentum, 1, true)} a year without momentum, t ${F.num(p.t_ex_momentum, 1)}`)}
         ${row(p.is_new ? true : null, p.is_new ? 'It adds something new' : 'It looks like a known premium', `${F.pct(p.alpha_beyond_known, 1, true)} a year beyond size, value, profitability, investment and momentum, t ${F.num(p.t_beyond_known, 1)}`)}
+        ${p.timing ? row(null, 'How often it is in the market', `${F.pct(p.timing.share_of_time_held, 0)} of the time, ${p.timing.times_bought} times. Average month when in ${F.pct(p.timing.average_month_held, 1, true)}, when out ${F.pct(p.timing.average_month_not_held, 1, true)}`) : ''}
         ${row(null, 'Later on', per(p.later, when(p)))}</tbody></table></div>
       <div><h3 class="st-sub">2. Real world ${r ? pctA(r.alpha) : ''}</h3>${r ? `<p class="note">Long only, after ${F.pct(r.cost, 1)} a year for trading and fund costs (assumed).</p><table class="st-tests"><tbody>
         ${row(r.tests.costs, 'Survives costs without short selling', `${F.pct(r.alpha, 1, true)} a year, t ${F.num(r.t, 1)} (needs 2)`)}
@@ -418,12 +453,13 @@
     const res = { holds: '<span class="pos">✓</span>', fails: '<span class="neg">✕</span>', unclear: '<span class="mut">?</span>' };
     return `<div class="st ${on ? 'on' : ''}"><button class="st-h" data-dk="${esc(t.id)}" aria-expanded="${on}"><span class="st-n"><b>${esc(t.text)}</b><span class="mut">${t.paper ? `Paper, ${t.paper.year || ''}` : 'Your idea'}${t.note ? ` · your note: ${esc(t.note)}` : ''}</span></span><span class="badge-s ${b}">${l}</span></button>
       ${on ? `<div class="st-body">${t.result ? `<p><b>Conclusion.</b> ${esc(t.result.conclusion)}</p>` : ''}
-        ${t.plan ? `<h3 class="st-sub">Test plan</h3><p>${esc(t.plan.question)}</p><table class="st-tests"><tbody>${t.plan.claims.map((c, k) => { const f = t.result && t.result.findings[k]; return `<tr><td>${f ? res[f.result] : k + 1}</td><td class="l"><b>${esc(c.claim)}</b><br><span class="mut">Test: ${esc(c.how)} Sinks if: ${esc(c.fails_if)}</span>${f ? `<br>${esc(f.finding)}` : ''}</td></tr>`; }).join('')}</tbody></table>` : '<p class="mut">Nothing tested yet. The agent first writes down what must be true and what would sink the idea, then tests that.</p>'}
         ${testTable(t)}
+        ${t.plan ? `<h3 class="st-sub">Test plan</h3><p>${esc(t.plan.question)}</p><table class="st-tests"><tbody>${t.plan.claims.map((c, k) => { const f = t.result && t.result.findings[k]; return `<tr><td>${f ? res[f.result] : k + 1}</td><td class="l"><b>${esc(c.claim)}</b><br><span class="mut">Test: ${esc(c.how)} Sinks if: ${esc(c.fails_if)}</span>${f ? `<br>${esc(f.finding)}` : ''}</td></tr>`; }).join('')}</tbody></table>` : '<p class="mut">Nothing tested yet. The agent first writes down what must be true and what would sink the idea, then tests that.</p>'}
         ${t.ideas.length ? `<p><b>In the pipeline:</b> ${t.ideas.map(e => `${esc(e.title)} (${PL_STAGE[e.stage][0].toLowerCase()})`).join(', ')}</p>` : ''}
         ${done && t.result.next_angles.length ? `<h3 class="st-sub">Angles to try next</h3><div class="pl-act">${t.result.next_angles.map(x => `<button class="btn" data-dk-angle="${esc(x)}">+ ${esc(x)}</button>`).join('')}</div>` : ''}
         <div class="pl-act dk-foot">${done ? '' : `<button class="btn primary" data-dk-run="${esc(t.id)}">${t.plan ? 'Run this plan' : 'Develop now'}</button>${t.perfect ? '' : `<button class="btn" data-dk-plan="${esc(t.id)}">${t.plan ? 'Change the plan' : 'Show me the plan first'}</button>`}<button class="btn ghost" data-dk-note="${esc(t.id)}">${t.note ? 'Edit note' : 'Add a note'}</button>${n.length > 1 && n[0].id !== t.id ? `<button class="btn ghost" data-dk-do="first" data-id="${esc(t.id)}">Move to top</button>` : ''}`}<button class="btn ghost" data-dk-do="remove" data-id="${esc(t.id)}">Remove</button></div></div>` : ''}</div>`;
   }
+  const DK_TRY = ['Buy last year’s best S&P 500 share and hold it for a year', 'Buy the market after it fell 20% in half a year', 'The calmest shares beat the wildest ones', 'Buy the worst stock market of the past three years'];
   function drawDesk() {
     const box = $('#dk-box'); if (!box) return;
     if (!AG.desk) { box.innerHTML = `<p class="mut">${AG.plErr ? 'The research desk could not be loaded. Refresh the page to try again.' : 'Loading…'}</p>`; return; }
@@ -432,22 +468,31 @@
     const keep = $('#dk-in', box) ? $('#dk-in', box).value : '';
     const tabs = [['explore', 'Explore', plural(fresh.length, 'paper') + ' to review'], ['develop', 'Develop', plural(open.length, 'topic') + ' to test'], ['decide', 'Decide', plural(ideas, 'idea') + ' in the pipeline']];
     const more = (rows, label, fn) => (rows.length ? `<details class="pl-done"><summary>${label}</summary><div class="st-list">${rows.map(fn).join('')}</div></details>` : '');
-    box.innerHTML = `<div class="dk-tabs" role="tablist">${tabs.map(([k, l, d], i) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-dk-tab="${k}"><b>${i + 1}. ${l}</b><span>${d}</span></button>`).join('')}</div>
-      ${tab === 'explore' ? `<p>A scout reads the academic literature and brings back papers with their abstracts. You pick what is worth developing.</p>
-        <div class="dk-form"><input id="dk-in" maxlength="400" placeholder="A theme, or leave empty to let it look at what your portfolio lacks" aria-label="Theme to explore"><button class="btn primary" id="dk-scout">Find research</button></div>
+    box.innerHTML = `<div class="dk-entry"><label for="dk-in">What do you want to find out?</label>
+      <textarea id="dk-in" rows="2" maxlength="1000" placeholder="A rule to test, as you would say it to a friend. Or a theme to read about."></textarea>
+      <div class="dk-try"><span class="mut">For example</span>${DK_TRY.map(x => `<button type="button" data-dk-try="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <div class="pl-act"><button class="btn primary" id="dk-test">Test this</button><button class="btn" id="dk-scout">Find papers on this</button><button class="btn ghost" id="dk-add">Save for later</button></div></div>
+      <div class="dk-tabs" role="tablist">${tabs.map(([k, l, d], i) => `<button role="tab" aria-selected="${tab === k}" class="${tab === k ? 'on' : ''}" data-dk-tab="${k}"><b>${i + 1}. ${l}</b><span>${d}</span></button>`).join('')}</div>
+      ${tab === 'explore' ? `<p>A scout reads the academic literature and brings back papers with their abstracts. You pick what is worth developing. Leave the box empty to let it look at what your portfolio lacks.</p>
         ${fresh.length ? `<div class="st-list">${fresh.map(paperRow).join('')}</div>` : '<p class="mut">No papers waiting for you.</p>'}${more(skipped, `${plural(skipped.length, 'paper')} skipped`, paperRow)}`
       : tab === 'develop' ? `<p>Each topic gets a plan, then a test in a perfect world without costs. Only if there is alpha does it get tested as something you could really trade.</p>
-        <div class="dk-form"><input id="dk-in" maxlength="600" placeholder="Your own idea, e.g. dull companies beat exciting ones, or ageing populations" aria-label="Your idea"><button class="btn primary" id="dk-add">Add idea</button></div>
-        ${open.length ? `<div class="st-list">${open.map(topicRow).join('')}</div>` : '<p class="mut">Nothing to develop yet. Add an idea, or pick a paper under Explore.</p>'}${more(done, `${plural(done.length, 'topic')} finished`, topicRow)}` : '<div id="pl-box"></div>'}`;
+        ${open.length ? `<div class="st-list">${open.map(topicRow).join('')}</div>` : '<p class="mut">Nothing to develop yet. Type a hypothesis above, or pick a paper under Explore.</p>'}${more(done, `${plural(done.length, 'topic')} finished`, topicRow)}` : '<div id="pl-box"></div>'}`;
     const inp = $('#dk-in', box); if (inp) inp.value = keep;
-    $$('[data-dk-tab]', box).forEach(b => b.addEventListener('click', () => { AG.deskTab = b.dataset.dkTab; store.set('agDeskTab', AG.deskTab); if (inp) inp.value = ''; drawDesk(); $(`[data-dk-tab="${AG.deskTab}"]`).focus(); }));
+    $$('[data-dk-tab]', box).forEach(b => b.addEventListener('click', () => { AG.deskTab = b.dataset.dkTab; store.set('agDeskTab', AG.deskTab); drawDesk(); $(`[data-dk-tab="${AG.deskTab}"]`).focus(); }));
     $$('.pl-done', box).forEach((d, k) => { d.open = !!(AG.dkMore || {})[tab + k]; d.addEventListener('toggle', () => { (AG.dkMore = AG.dkMore || {})[tab + k] = d.open; }); });
     $$('[data-dk]', box).forEach(b => b.addEventListener('click', () => { AG.dkOpen = AG.dkOpen === b.dataset.dk ? null : b.dataset.dk; drawDesk(); $(`[data-dk="${b.dataset.dk}"]`)?.focus(); }));
+    $$('[data-dk-try]', box).forEach(b => b.addEventListener('click', () => { inp.value = b.dataset.dkTry; inp.focus(); }));
     const scout = () => { const x = inp.value.trim(); inp.value = ''; agAsk(x ? `Explore the academic research on this theme and put the best papers on my desk: ${x}` : 'Explore the academic research for ideas that address what my portfolio lacks, and put the best papers on my desk.', 'scout'); };
-    const add = async text => { const r = await deskCall('add', { text }); if (r) { AG.dkOpen = r.topic.id; const i2 = $('#dk-in'); if (i2) i2.value = ''; drawDesk(); } };
-    if (tab === 'explore') $('#dk-scout', box).addEventListener('click', scout);
-    if (tab === 'develop') $('#dk-add', box).addEventListener('click', () => add(inp.value));
-    if (inp) inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); tab === 'explore' ? scout() : add(inp.value); } });
+    const add = async (text, run) => {
+      if (text.trim().length < 5) { toast('Write a few words first'); inp.focus(); return; }
+      const same = topics.find(t => !t.result && t.text.toLowerCase() === text.trim().replace(/\s+/g, ' ').toLowerCase()), r = same ? { topic: same } : await deskCall('add', { text }); if (!r) return;
+      AG.dkOpen = r.topic.id; AG.deskTab = 'develop'; store.set('agDeskTab', 'develop'); const i2 = $('#dk-in'); if (i2) i2.value = ''; drawDesk();
+      if (run) agAsk(topicAsk(r.topic, false)); else toast('Saved under Develop');
+    };
+    $('#dk-scout', box).addEventListener('click', scout);
+    $('#dk-add', box).addEventListener('click', () => add(inp.value, false));
+    $('#dk-test', box).addEventListener('click', () => add(inp.value, true));
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); add(inp.value, true); } });
     const topic = id => topics.find(t => t.id === id);
     $$('[data-dk-run]', box).forEach(b => b.addEventListener('click', () => agAsk(topicAsk(topic(b.dataset.dkRun), false))));
     $$('[data-dk-plan]', box).forEach(b => b.addEventListener('click', () => agAsk(topicAsk(topic(b.dataset.dkPlan), true))));

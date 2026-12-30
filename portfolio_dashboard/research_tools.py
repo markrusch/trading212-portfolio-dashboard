@@ -598,7 +598,7 @@ def scout_tools() -> list[dict]:
 
 def all_tools() -> list[dict]:
     from . import desk as DK, equity_tools as ET, pipeline as PL, plan_tools as PT
-    return TOOLS + ET.TOOLS + PT.TOOLS + PL.TOOLS + DK.TOOLS
+    return TOOLS + ET.TOOLS + PT.TOOLS + PL.TOOLS + DK.TOOLS + DK.SCOUT_TOOLS
 
 
 def _validate(name: str, args) -> str | None:

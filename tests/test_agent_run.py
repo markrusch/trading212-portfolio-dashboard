@@ -123,3 +123,15 @@ def test_a_run_is_released_only_after_its_last_save(model, monkeypatch):
     AG.start_turn(t.id, "go on", None)
     finish(t)
     assert all(at_save) and [e["type"] for e in t.events].count("done") == 1
+
+
+def test_a_reply_to_the_scout_can_start_a_test(model, monkeypatch):
+    asked = []
+    tools = AG._tools
+    monkeypatch.setattr(AG, "_tools", lambda cfg, mode="": (asked.append(mode), tools(cfg, mode))[1])
+    model.script = [say("Five papers"), say("Testing")]
+    t = AG.start_turn(None, "papers on winners", None, mode="scout")
+    finish(t)
+    AG.start_turn(t.id, "now test it", None)
+    finish(t)
+    assert asked == ["scout", ""]

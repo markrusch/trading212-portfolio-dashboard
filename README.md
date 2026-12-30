@@ -60,10 +60,15 @@ Ask a question such as "What is my weakest holding?" or "Would this ETF improve 
 
 <sub>A real, unedited answer about the fictional demo account. It took 50 seconds and cost $0.28. It is an example, not investment advice.</sub>
 
+![Test of the rule "buy last year's best S&P 500 share and hold it for a year": growth against the whole group, the checks it fails, and every purchase](docs/images/hypothesis.png)
+
+<sub>A rule from the internet, tested as stated. It roughly matched the whole group, and only 2 of 12 start months beat it.</sub>
+
 ![Research desk with academic papers found by the scout agent, each with its main claim and whether it can be tested](docs/images/research-desk.png)
 
 <sub>Papers the scout found for the theme "why boring, stable businesses are priced too cheaply". Titles, authors and abstracts come from the source, not from the model.</sub>
 
+- **Tests your hypothesis.** Type a rule you read somewhere, such as "buy last year's best S&P 500 share and hold it for a year". It tests exactly that first, shows every purchase, then tries other groups and periods and compares it all with lucky picking.
 - **Finds and tests research.** A scout brings back academic papers, you choose what to develop, and each idea is tested without costs first and as something you could really trade second.
 - **Takes direction.** Add your own ideas, see the test plan before it runs, and steer or stop the agent while it works.
 - **Knows your portfolio.** It works from your holdings, risk, factor exposures, cash buffer and rebalancing targets.
@@ -94,7 +99,7 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## Data sources and limits
 
-Prices and fundamentals come from Yahoo Finance through [yfinance](https://github.com/ranaroussi/yfinance), factor returns from the [Kenneth R. French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html), and country risk from [Aswath Damodaran](https://pages.stern.nyu.edu/~adamodar/). Each source has its own terms of use. No market data is included in this repository.
+Prices and fundamentals come from Yahoo Finance through [yfinance](https://github.com/ranaroussi/yfinance), factor returns from the [Kenneth R. French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/data_library.html), and country risk from [Aswath Damodaran](https://pages.stern.nyu.edu/~adamodar/). Index membership comes from [fja05680/sp500](https://github.com/fja05680/sp500) and [jmccarrell/n100tickers](https://github.com/jmccarrell/n100tickers). Each source has its own terms of use. No market data is included in this repository.
 
 - Free market data can be late, missing or wrong. The Method page lists the problems found in each run.
 - ETF country weights are approximations from built-in index templates, and you can override them.

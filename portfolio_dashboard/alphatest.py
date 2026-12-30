@@ -5,7 +5,9 @@
            nearby versions, and against a bar that rises with every idea tried. Only runs when `perfect` passed.
 
 Data: Kenneth French's library, US, value-weighted, monthly from 1963 or earlier (calendar rules use daily market data).
-Turnover figures are rough assumptions, stated in the result. Nothing here uses past returns to pick winners.
+Turnover figures are rough assumptions, stated in the result.
+
+A hypothesis that ranks shares, countries or industries and buys the best or worst few (kind "rank") is tested in rules.py.
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ INDUSTRIES = ["Agric", "Food", "Soda", "Beer", "Smoke", "Toys", "Fun", "Books", 
               "BldMt", "Cnstr", "Steel", "FabPr", "Mach", "ElcEq", "Autos", "Aero", "Ships", "Guns", "Gold", "Mines", "Coal", "Oil", "Util", "Telcm",
               "PerSv", "BusSv", "Hardw", "Softw", "Chips", "LabEq", "Paper", "Boxes", "Trans", "Whlsl", "Rtail", "Meals", "Banks", "Insur", "RlEst", "Fin", "Other"]
 FACTORS = ["Mkt-RF", *ST.TILTS, "MOM"]
-KINDS = ("sort", "industries", "calendar", "tilt")
+KINDS = ("rank", "timing", "sort", "industries", "calendar", "tilt")
 FEE = 0.003
 
 
@@ -71,11 +73,19 @@ def _monthly_factors(cache_dir: Path) -> pd.DataFrame:
 def clean_spec(a: dict) -> dict:
     """Validate what the agent asks for. Raises ValueError with a reason it can act on."""
     kind = a.get("kind")
+    if kind == "rank":
+        from . import rules
+        return rules.clean(a)
+    if kind == "timing":
+        look, hold, lim = int(a.get("signal_months") or 0), int(a.get("hold_for") or 1), float(a.get("threshold_pct") or 0)
+        if a.get("when") not in ("return_below", "return_above", "price_below_average", "price_above_average") or not 1 <= look <= 60 or not 1 <= hold <= 36 or not -60 <= lim <= 100:
+            raise ValueError("timing needs when (return_below, return_above, price_below_average, price_above_average), signal_months 1 to 60, threshold_pct -60 to 100 and hold_for 1 to 36 months")
+        return {"kind": kind, "when": a["when"], "months": look, "threshold": lim, "hold": hold}
     if kind == "sort":
         if a.get("characteristic") not in SORTS or a.get("long_side") not in ("low", "high"):
             raise ValueError(f"sort needs characteristic ({', '.join(SORTS)}) and long_side (low or high)")
         if a["characteristic"] in ("last_month_return", "long_term_past_return") and a["long_side"] == "high":
-            raise ValueError("buying past winners is momentum, which the investor does not want; only the low side can be tested")
+            raise ValueError("to test buying past winners use kind rank with signal past_return")
         return {"kind": kind, "characteristic": a["characteristic"], "long_side": a["long_side"]}
     if kind == "industries":
         lo, sh = sorted(set(a.get("industries_long") or [])), sorted(set(a.get("industries_short") or []))
@@ -103,6 +113,13 @@ def signature(spec: dict) -> str:
 
 
 def describe(spec: dict) -> str:
+    if spec["kind"] == "rank":
+        from . import rules
+        return rules.describe(spec)
+    if spec["kind"] == "timing":
+        cond = (f"its return over the past {spec['months']} months was {'below' if spec['when'] == 'return_below' else 'above'} {spec['threshold']:g}%" if spec["when"].startswith("return")
+                else f"its price is more than {spec['threshold']:g}% {'below' if 'below' in spec['when'] else 'above'} its {spec['months']}-month average")
+        return f"Hold the US market for {spec['hold']} month{'s' if spec['hold'] > 1 else ''} after {cond}, otherwise cash"
     if spec["kind"] == "sort":
         return f"US shares with {'low' if spec['long_side'] == 'low' else 'high'} {SORTS[spec['characteristic']][1]}: the {'lowest' if spec['long_side'] == 'low' else 'highest'} fifth against the opposite fifth"
     if spec["kind"] == "industries":
@@ -140,7 +157,22 @@ def _calendar(spec: dict, cache_dir: Path, delay: int = 0) -> tuple[pd.Series, p
     return (1 + d * on).groupby(per).prod() - 1, on.diff().abs().fillna(0).groupby(per).sum()
 
 
+def _timing(spec: dict, fac: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Monthly excess return of holding the market only after the signal, and the number of switches per month."""
+    r = fac["Mkt-RF"] + fac["RF"]
+    lvl, k, lim = (1 + r).cumprod(), spec["months"], spec["threshold"] / 100
+    x = lvl / lvl.shift(k) - 1 if spec["when"].startswith("return") else lvl / lvl.rolling(k).mean() - 1
+    hit = x < lim if spec["when"] == "return_below" else x > lim if spec["when"] == "return_above" else x < -lim if spec["when"] == "price_below_average" else x > lim
+    on = hit.astype(float).rolling(spec["hold"], min_periods=1).max().shift(1)[x.first_valid_index():].dropna()
+    return (fac["Mkt-RF"].reindex(on.index) * on), on.diff().abs().fillna(0)
+
+
 def _neighbours(spec: dict) -> list[dict]:
+    if spec["kind"] == "timing":
+        lim = spec["threshold"]
+        near = [{**spec, "months": max(1, round(spec["months"] * m))} for m in (0.5, 1.5)] + [{**spec, "hold": max(1, round(spec["hold"] * m))} for m in (0.5, 2)]
+        near += [{**spec, "threshold": lim + d} for d in ((-abs(lim) * 0.3, abs(lim) * 0.3) if lim else (2, 5))]
+        return [n for n in near if n != spec]
     if spec["kind"] == "sort":
         return [{**spec, "share": 10}, {**spec, "share": 40}]
     if spec["kind"] == "industries":
@@ -177,6 +209,10 @@ def _returns(spec: dict, stage: str, cache_dir: Path, fac: pd.DataFrame) -> tupl
         y, switches = _calendar(spec, cache_dir, 1 if real and not spec.get("months") else 0)
         cost = switches * ST.TRADE_COST if real else switches * 0
         return y - cost, float(cost.mean() * 12)
+    if k == "timing":
+        y, switches = _timing(spec, fac)
+        cost = switches * ST.TRADE_COST if real else switches * 0
+        return y - cost, float(cost.mean() * 12)
     y = sum(fac[f] * v for f, v in spec["tilts"].items())
     cost = ST.TILT_DRAG if real else 0.0
     return y - cost / 12, cost
@@ -184,6 +220,9 @@ def _returns(spec: dict, stage: str, cache_dir: Path, fac: pd.DataFrame) -> tupl
 
 def edge_series(spec: dict, cache_dir: Path) -> pd.Series:
     """The long-only edge over the market at equal exposure, after costs. Used to check whether a fund carries it."""
+    if spec["kind"] == "rank":
+        from . import rules
+        return rules.edge_series(spec, cache_dir)
     fac = _monthly_factors(cache_dir)
     y, _ = _returns(spec, "real", cache_dir, fac)
     a = ST.alpha(y, fac["Mkt-RF"])
@@ -207,6 +246,9 @@ def _split(y: pd.Series, published: int | None) -> tuple[pd.Period, bool]:
 
 
 def perfect(spec: dict, published: int | None, cache_dir: Path) -> dict:
+    if spec["kind"] == "rank":
+        from . import rules
+        return rules.perfect(spec, published, cache_dir)
     fac = _monthly_factors(cache_dir)
     y, _ = _returns(spec, "perfect", cache_dir, fac)
     mkt, known = fac["Mkt-RF"], [fac[f] for f in FACTORS]
@@ -221,6 +263,12 @@ def perfect(spec: dict, published: int | None, cache_dir: Path) -> dict:
            "alpha_beyond_known": round(k["alpha"], 4), "t_beyond_known": round(k["t"], 2), "alpha_ex_momentum": round(m["alpha"], 4), "t_ex_momentum": round(m["t"], 2),
            "known_exposures": {f: round(float(v), 2) for f, v in zip(FACTORS, b)}, "before": _part(y, [mkt], None, split), "later": _part(y, [mkt], split),
            "later_from": str(split), "later_is_publication": is_pub, "tests": tests, "passed": all(tests.values()), "is_new": k["alpha"] > 0 and k["t"] >= 2}
+    if spec["kind"] == "timing":
+        on, sw = _timing(spec, fac)
+        held = float((on != 0).mean())
+        full = mkt.reindex(on.index)
+        out["timing"] = {"share_of_time_held": round(held, 3), "times_bought": int(round(sw.sum() / 2)), "average_month_held": round(float(full[on != 0].mean()), 4) if held else None,
+                         "average_month_not_held": round(float(full[on == 0].mean()), 4) if held < 1 else None}
     if spec["kind"] == "sort":
         df = _french_monthly(SORTS[spec["characteristic"]][0], cache_dir)
         cols = ["Lo 20", "Qnt 2", "Qnt 3", "Qnt 4", "Hi 20"]
@@ -230,6 +278,9 @@ def perfect(spec: dict, published: int | None, cache_dir: Path) -> dict:
 
 
 def real(spec: dict, published: int | None, cache_dir: Path, tries: int) -> dict:
+    if spec["kind"] == "rank":
+        from . import rules
+        return rules.real(spec, published, cache_dir, tries)
     fac = _monthly_factors(cache_dir)
     y, cost = _returns(spec, "real", cache_dir, fac)
     mkt = fac["Mkt-RF"]

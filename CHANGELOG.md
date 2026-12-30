@@ -3,6 +3,9 @@
 ## Unreleased
 
 - Strategy lab on the Ideas page: seven strategies with their economic logic, tested on decades of data after costs
+- Test a raw hypothesis in your own words, such as "buy last year's best S&P 500 share": your exact rule first, then variations across groups, lookbacks and holding periods, compared with luck
+- Index tests use the members of that time (S&P 500 since 1996, Nasdaq-100 since 2003), 21 countries and 49 industries
+- Reply to the scout to have an idea tested in the same conversation
 - Research desk: a scout agent finds academic papers, you pick which to develop, and each is tested in a perfect world first and in the real world second
 - Add and order your own topics, see the test plan before testing, and steer the agent while it works
 - Fixed the agent chat: it no longer pulls you down while you scroll, *Stop* works at once, and the input stays on screen
