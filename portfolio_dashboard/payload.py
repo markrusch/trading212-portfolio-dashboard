@@ -181,7 +181,7 @@ def build_payload(r: dict) -> dict:
         "savings": savings,
         "rebalance": r.get("rebalance") or [],
         "rebalance_groups": r.get("rebalance_groups") or [],
-        "plan": None if r.get("demo") else _plan(),
+        "plan": _plan(),
         "stress": [{"name": n, "pnl": v} for n, v in r["stress"]],
         "stress_inputs": {"invested": r["account"]["invested"], "beta": s1.get("beta"), "usd": usd,
                           "loadings": (models.get("FF5 + Momentum") or {}).get("loadings")},

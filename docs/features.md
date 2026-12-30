@@ -1,6 +1,6 @@
 # Features
 
-A page-by-page reference. Everything except the research agent also works with `--demo`.
+A page-by-page reference. Everything also works with `--demo`. The research agent then needs only an Anthropic API key.
 
 **Keyboard:** `Ctrl K` or `/` search, `R` refresh, `H` blur amounts, `T` theme, `1`–`0` switch tabs, `?` all shortcuts, `Esc` closes panels.
 

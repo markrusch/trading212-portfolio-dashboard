@@ -18,7 +18,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .config import OUTPUT_DIR, ROOT, load_settings
+from .config import OUTPUT_DIR, ROOT, load_settings, report_file, set_demo
 from .payload import build_payload, payload_json, render_app
 
 log = logging.getLogger("dashboard.server")
@@ -89,7 +89,7 @@ def start_refresh() -> bool:
 
 
 def _report_path():
-    return OUTPUT_DIR / ("report_demo.json" if State.demo else "report.json")
+    return report_file()
 
 
 def _load_json() -> bytes | None:
@@ -158,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                                     "finished": State.finished, "has_report": _report_path().exists()})
         if path == "/api/plan":
             from . import plan_tools as PT
-            return self._json(200, {"plan": None if State.demo else PT.load_plan(), "changes": [] if State.demo else PT.list_changes(30)})
+            return self._json(200, {"plan": PT.load_plan(), "changes": PT.list_changes(30)})
         if path.startswith("/api/agent/"):
             return self._agent_get(path)
         if path == "/favicon.ico":
@@ -166,12 +166,6 @@ class Handler(BaseHTTPRequestHandler):
         self._send(404, b"not found", "text/plain")
 
     def _agent_get(self, path: str):
-        if State.demo:  # the agent works on the live account, so a demo never shows its conversations or memory
-            empty = {"/api/agent/threads": {"threads": []}, "/api/agent/memory": {"files": []},
-                     "/api/agent/reports": {"reports": []}, "/api/agent/journal": {"entries": []},
-                     "/api/agent/status": {"configured": False, "model": "", "effort": "", "max_cost_per_turn_usd": 0,
-                                           "web_search": False}}
-            return self._json(200, empty[path]) if path in empty else self._json(404, {"error": "not available in demo mode"})
         from urllib.parse import parse_qs, urlparse
         from . import agent as AG
         q = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
@@ -222,16 +216,14 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"not found", "text/plain")
 
     def do_POST(self):
+        body = self._body()  # always read it: closing with unread data makes Windows reset the connection
         if not self._host_ok():
             return self._send(403, b"forbidden", "text/plain")
         path = self.path.split("?")[0]
         if not self._post_ok():
             return self._send(403, b"cross-site request refused", "text/plain")
-        if State.demo and path != "/api/refresh":
-            return self._json(403, {"error": "not available in demo mode"})
         if path.startswith("/api/agent/"):
             from . import agent as AG
-            body = self._body()
             if path == "/api/agent/send":
                 text = str(body.get("message") or "").strip()
                 if not text:
@@ -256,7 +248,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/changes/undo":
             from . import plan_tools as PT
             try:
-                res = PT.undo_change(str(self._body().get("id") or ""))
+                res = PT.undo_change(str(body.get("id") or ""))
             except Exception as exc:
                 res = {"error": f"{type(exc).__name__}: {exc}"}
             if res.get("refresh"):
@@ -282,6 +274,7 @@ def serve(port: int = 8050, open_browser: bool = True, demo: bool = False) -> No
             webbrowser.open(url)
         return
     State.demo = demo
+    set_demo(demo)
     p = _report_path()
     if not p.exists() or time.time() - p.stat().st_mtime > STALE_AFTER:
         start_refresh()

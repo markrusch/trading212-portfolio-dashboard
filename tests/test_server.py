@@ -6,20 +6,24 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from portfolio_dashboard import server
+from portfolio_dashboard import config, server
 
 
 @pytest.fixture()
-def call(monkeypatch):
-    monkeypatch.setattr(server.State, "demo", True)
+def call(monkeypatch, tmp_path):
+    for name in ("DATA_DIR", "CACHE_DIR", "OUTPUT_DIR", "LOG_DIR"):
+        (tmp_path / name).mkdir()
+        monkeypatch.setattr(config, name, tmp_path / name)
+    monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "config.toml")
+    monkeypatch.setattr(config, "_demo", True)
     monkeypatch.setattr(server, "start_refresh", lambda: True)
     httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     port = httpd.server_address[1]
 
-    def request(method, path, headers=None):
+    def request(method, path, headers=None, body="{}"):
         conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-        conn.request(method, path, body="{}" if method == "POST" else None, headers=headers or {})
+        conn.request(method, path, body=body if method == "POST" else None, headers=headers or {})
         r = conn.getresponse()
         body = r.read()
         conn.close()
@@ -51,10 +55,33 @@ def test_same_origin_post_is_accepted(call):
     assert call("POST", "/api/refresh", OK)[0] == 202
 
 
-def test_demo_hides_live_agent_data(call):
+def test_demo_agent_never_sees_or_changes_live_data(call):
+    from portfolio_dashboard import plan_tools as PT
+    # seed the "live" account with private data
+    config.set_demo(False)
+    config.CONFIG_FILE.write_text('[rebalance]\n"PRIVATE_EQ" = { target = 9, low = 8, high = 10 }\n')
+    config.plan_file().write_text('{"summary": "private plan"}')
+    config.report_file().write_text('{"private": true}')
+    for name in ("threads/private.json", "memory/memories/private.md", "reports/private.md", "journal.jsonl", "changes.jsonl"):
+        p = config.agent_dir() / name
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text('{"id": "private", "title": "private"}\n')
+    live = {p: p.read_bytes() for p in config.DATA_DIR.parent.rglob("*") if p.is_file()}
+
+    config.set_demo(True)
     for path, key in (("threads", "threads"), ("memory", "files"), ("reports", "reports"), ("journal", "entries")):
         assert json.loads(call("GET", f"/api/agent/{path}")[1])[key] == []
     assert json.loads(call("GET", "/api/plan")[1]) == {"plan": None, "changes": []}
-    assert call("GET", "/api/agent/file?thread=x&name=y")[0] == 404
-    assert call("POST", "/api/agent/send", OK)[0] == 403
-    assert call("POST", "/api/changes/undo", OK)[0] == 403
+    assert call("GET", "/api/report")[0] == 204
+    assert "PRIVATE_EQ" not in config.load_settings().rebalance
+
+    # a target change lands in the demo's own file, can be undone, and leaves every live file untouched
+    before = PT.targets_file().read_text(encoding="utf-8")
+    res = PT.run("set_rebalance_group", {
+        "group_id": "core", "action": "set", "name": "Core", "target_pct": 57, "low_pct": 50, "high_pct": 65,
+        "members": ["IWDAa_EQ", "IS3Nd_EQ"], "initial_budget_eur": 0, "monthly_budget_eur": 0, "note": "", "reason": "test"})
+    assert "core" in PT.read_config()["rebalance_groups"], res
+    change = PT.list_changes()[0]["id"]
+    undone = call("POST", "/api/changes/undo", OK, json.dumps({"id": change}))
+    assert undone[0] == 200 and PT.targets_file().read_text(encoding="utf-8") == before
+    assert {p: p.read_bytes() for p in live} == live

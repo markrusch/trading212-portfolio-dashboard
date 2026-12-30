@@ -62,3 +62,5 @@ On macOS or Linux, run `python -m portfolio_dashboard` from cron with the virtua
 Add `ANTHROPIC_API_KEY` to `.env`. Usage is billed to your Anthropic account. `max_cost_per_turn_usd` limits each question: the agent is told to finish at 80% of the limit and is stopped at 120%.
 
 The agent can read your portfolio and the web. It can change rebalancing targets and the trade plan when you agree, and you can undo each change. It cannot trade or edit code.
+
+With `serve --demo` the agent works on the fictional account. Its conversations, memory, targets and trade plan are kept in `data/demo/`, separate from your own.

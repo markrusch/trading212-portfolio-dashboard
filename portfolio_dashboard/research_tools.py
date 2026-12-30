@@ -21,15 +21,18 @@ import numpy as np
 import pandas as pd
 
 from . import factors as FF, fundamentals as FU, marketdata as md
-from .config import CACHE_DIR, DATA_DIR, OUTPUT_DIR, load_settings
+from .config import CACHE_DIR, account_dir, agent_dir, load_settings, report_file
 
-LIVE = DATA_DIR / "live"
-AGENT_DIR = DATA_DIR / "agent"
-AGENT_DIR.mkdir(parents=True, exist_ok=True)
-SNAPSHOT_FILE = AGENT_DIR / "framework_snapshot.json"
-JOURNAL_FILE = AGENT_DIR / "journal.jsonl"
 FIT_FACTORS = ["Mkt-RF", "SMB", "HML", "RMW", "CMA"]  # momentum-neutral by design
 INFLATION = 0.02
+
+
+def snapshot_file() -> Path:
+    return agent_dir() / "framework_snapshot.json"
+
+
+def journal_file() -> Path:
+    return agent_dir() / "journal.jsonl"
 
 
 # ---------------------------------------------------------------- report access (cached by file mtime)
@@ -37,8 +40,8 @@ _cache: dict = {}
 
 
 def report() -> dict:
-    p = OUTPUT_DIR / "report.json"
-    m = p.stat().st_mtime
+    p = report_file()
+    m = (str(p), p.stat().st_mtime)
     if _cache.get("report_mtime") != m:
         _cache.clear()
         _cache["report"] = json.loads(p.read_text(encoding="utf-8"))
@@ -213,13 +216,13 @@ def get_portfolio_overview() -> dict:
 def save_snapshot(snap: dict) -> None:
     if isinstance(snap, dict) and snap:
         snap = {**snap, "_received": datetime.now().isoformat(timespec="seconds")}
-        SNAPSHOT_FILE.write_text(json.dumps(snap), encoding="utf-8")
+        snapshot_file().write_text(json.dumps(snap), encoding="utf-8")
 
 
 def get_framework_snapshot(section: str = "all") -> dict:
-    if not SNAPSHOT_FILE.exists():
+    if not snapshot_file().exists():
         return {"error": "No framework snapshot yet. Ask the user to open Quant → Next trades once, then retry."}
-    snap = json.loads(SNAPSHOT_FILE.read_text(encoding="utf-8"))
+    snap = json.loads(snapshot_file().read_text(encoding="utf-8"))
     if section and section != "all":
         return {section: snap.get(section), "_received": snap.get("_received"), "available_sections": list(snap)}
     return snap
@@ -301,7 +304,7 @@ def analyze_security(symbol: str, position_pct: float = 5.0) -> dict:
     # fundamentals
     stocks = (R.get("fundamentals") or {}).get("stocks", {})
     try:
-        rec = FU.load([symbol], LIVE / "fundamentals.json").get(symbol)
+        rec = FU.load([symbol], account_dir() / "fundamentals.json").get(symbol)
     except Exception as exc:
         rec = None
         flags.append(f"fundamentals unavailable: {exc}")
@@ -344,7 +347,7 @@ def analyze_security(symbol: str, position_pct: float = 5.0) -> dict:
     improves = sum(1 for m in mu if sharpe_after(x, m) > (hi["mu_p"][m] - rf) / volp)
 
     # factor fit: does it move the loadings toward the target portfolio's (momentum excluded)?
-    snap = get_framework_snapshot("profile") if SNAPSHOT_FILE.exists() else {}
+    snap = get_framework_snapshot("profile") if snapshot_file().exists() else {}
     target = ((snap.get("profile") or {}).get("target") or {}) if isinstance(snap, dict) else {}
     fit_f = None
     if loadings and target:
@@ -458,15 +461,15 @@ def log_research_note(title: str, thesis: str, action: str = "watch", symbols: l
     entry = {"id": f"n{int(time.time() * 1000)}", "date": datetime.now().strftime("%Y-%m-%d"), "title": title[:200], "thesis": thesis[:4000],
              "action": action, "symbols": symbols, "confidence": confidence, "amount_eur": amount_eur,
              "review_after": (pd.Timestamp.now() + pd.Timedelta(days=int(review_in_days))).strftime("%Y-%m-%d"), "prices_at_log": prices}
-    with JOURNAL_FILE.open("a", encoding="utf-8") as f:
+    with journal_file().open("a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
     return {"logged": entry["id"], "review_after": entry["review_after"]}
 
 
 def read_journal(limit: int = 50) -> list[dict]:
-    if not JOURNAL_FILE.exists():
+    if not journal_file().exists():
         return []
-    rows = [json.loads(l) for l in JOURNAL_FILE.read_text(encoding="utf-8").splitlines() if l.strip()]
+    rows = [json.loads(l) for l in journal_file().read_text(encoding="utf-8").splitlines() if l.strip()]
     return rows[-limit:][::-1]
 
 

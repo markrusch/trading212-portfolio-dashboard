@@ -18,14 +18,8 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from .config import CACHE_DIR, DATA_DIR, OUTPUT_DIR, ROOT
+from .config import CACHE_DIR, agent_dir, plan_file, report_file, targets_file
 
-CONFIG = ROOT / "config.toml"
-PLAN_FILE = DATA_DIR / "trade_plan.json"
-AGENT_DIR = DATA_DIR / "agent"
-CHANGES_FILE = AGENT_DIR / "changes.jsonl"
-BACKUP_DIR = AGENT_DIR / "backups"
-FILES = {"config.toml": CONFIG, "trade_plan.json": PLAN_FILE}
 _lock = threading.RLock()
 
 MONTH_RE = re.compile(r"^20\d\d-(0[1-9]|1[0-2])$")
@@ -33,17 +27,29 @@ TICKER_RE = re.compile(r"^[A-Za-z0-9_.]{2,30}$")
 GROUP_RE = re.compile(r"^[a-z][a-z0-9_]{0,30}$")
 
 
+def changes_file() -> Path:
+    return agent_dir() / "changes.jsonl"
+
+
+def backup_dir() -> Path:
+    return agent_dir() / "backups"
+
+
+def editable_files() -> dict[str, Path]:
+    return {"config.toml": targets_file(), "trade_plan.json": plan_file()}
+
+
 # ---------------------------------------------------------------- reading
 def load_plan() -> dict | None:
     try:
-        d = json.loads(PLAN_FILE.read_text(encoding="utf-8"))
+        d = json.loads(plan_file().read_text(encoding="utf-8"))
         return d if isinstance(d, dict) else None
     except (FileNotFoundError, ValueError):
         return None
 
 
 def read_config() -> dict:
-    with open(CONFIG, "rb") as f:
+    with open(targets_file(), "rb") as f:
         return tomllib.load(f)
 
 
@@ -56,7 +62,7 @@ def _instruments() -> dict:
 
 def _report() -> dict:
     try:
-        return json.loads((OUTPUT_DIR / "report.json").read_text(encoding="utf-8"))
+        return json.loads(report_file().read_text(encoding="utf-8"))
     except Exception:
         return {}
 
@@ -73,23 +79,23 @@ def _atomic_write(path: Path, text: str) -> None:
 
 
 def _log_change(fname: str, old_text: str | None, kind: str, summary: str, reason: str, source: str) -> dict:
-    BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    backup_dir().mkdir(parents=True, exist_ok=True)
     cid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:4]
     if old_text is not None:
-        (BACKUP_DIR / f"{cid}__{fname}").write_text(old_text, encoding="utf-8")
+        (backup_dir() / f"{cid}__{fname}").write_text(old_text, encoding="utf-8")
     entry = {"id": cid, "at": datetime.now().isoformat(timespec="seconds"), "kind": kind, "file": fname,
              "summary": summary[:400], "reason": (reason or "")[:600], "source": source, "existed_before": old_text is not None,
              "undone": False}
-    with open(CHANGES_FILE, "a", encoding="utf-8") as f:
+    with open(changes_file(), "a", encoding="utf-8") as f:
         f.write(json.dumps(entry) + "\n")
     return entry
 
 
 def list_changes(limit: int = 30) -> list[dict]:
-    if not CHANGES_FILE.exists():
+    if not changes_file().exists():
         return []
     rows = []
-    for line in CHANGES_FILE.read_text(encoding="utf-8").splitlines():
+    for line in changes_file().read_text(encoding="utf-8").splitlines():
         try:
             rows.append(json.loads(line))
         except ValueError:
@@ -106,7 +112,7 @@ def undo_change(cid: str) -> dict:
             return {"error": "change not found"}
         if e.get("undone"):
             return {"error": "already undone"}
-        path = FILES.get(e.get("file"))
+        path = editable_files().get(e.get("file"))
         if not path:
             return {"error": "unknown file"}
         later = [r for r in rows if r.get("file") == e["file"] and r["id"] > cid and not r.get("undone") and r.get("kind") != "undo"]
@@ -114,11 +120,11 @@ def undo_change(cid: str) -> dict:
             return {"error": "a later change to the same file exists; undo that one first"}
         cur = path.read_text(encoding="utf-8") if path.exists() else None
         if e.get("existed_before"):
-            bk = BACKUP_DIR / f"{cid}__{e['file']}"
+            bk = backup_dir() / f"{cid}__{e['file']}"
             if not bk.exists():
                 return {"error": "backup missing"}
             old = bk.read_text(encoding="utf-8")
-            if path == CONFIG:
+            if path == targets_file():
                 tomllib.loads(old)
             _atomic_write(path, old)
         elif path.exists():
@@ -128,8 +134,8 @@ def undo_change(cid: str) -> dict:
             if r.get("id") == cid:
                 r["undone"] = True
                 r["undone_by"] = new["id"]
-        CHANGES_FILE.write_text("".join(json.dumps(r) + "\n" for r in rows + [new]), encoding="utf-8")
-        return {"undone": cid, "file": e["file"], "refresh": path == CONFIG}
+        changes_file().write_text("".join(json.dumps(r) + "\n" for r in rows + [new]), encoding="utf-8")
+        return {"undone": cid, "file": e["file"], "refresh": path == targets_file()}
 
 
 # ---------------------------------------------------------------- config.toml: rewrite only the rebalancing tables
@@ -173,7 +179,7 @@ def _render_rebal(rules: dict, groups: dict) -> list[str]:
 
 def write_rebalance(rules: dict, groups: dict, summary: str, reason: str, source: str = "agent") -> dict:
     with _lock:
-        old = CONFIG.read_text(encoding="utf-8")
+        old = targets_file().read_text(encoding="utf-8")
         lines, out, skip, insert_at = old.splitlines(), [], False, None
         for line in lines:
             m = _HEADER.match(line)
@@ -195,7 +201,7 @@ def write_rebalance(rules: dict, groups: dict, summary: str, reason: str, source
         if (parsed.get("rebalance") or {}) != rules or (parsed.get("rebalance_groups") or {}) != groups:
             raise ValueError("internal: rewritten config does not round-trip")
         entry = _log_change("config.toml", old, "targets", summary, reason, source)
-        _atomic_write(CONFIG, new)
+        _atomic_write(targets_file(), new)
         return entry
 
 
@@ -372,12 +378,12 @@ def set_plan(args: dict, source: str = "agent") -> dict:
     except ValueError as exc:
         return {"error": str(exc)}
     with _lock:
-        old = PLAN_FILE.read_text(encoding="utf-8") if PLAN_FILE.exists() else None
+        old = plan_file().read_text(encoding="utf-8") if plan_file().exists() else None
         prev = load_plan()
         summary = (f"Trade plan '{plan['title']}': {len(plan['one_off'])} one-off and {len(plan['recurring'])} monthly trades"
                    + (" (replaced the previous plan)" if prev else ""))
         entry = _log_change("trade_plan.json", old, "plan", summary, str(args.get("reason") or ""), source)
-        _atomic_write(PLAN_FILE, json.dumps(plan, indent=1, ensure_ascii=False))
+        _atomic_write(plan_file(), json.dumps(plan, indent=1, ensure_ascii=False))
     return {"changed": summary, "change_id": entry["id"], "shown_on": "Overview > Trades (live; no refresh needed)",
             "undo": "the investor can undo this on Overview > Trades"}
 

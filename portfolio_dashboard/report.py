@@ -501,12 +501,7 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
     prev_snapshot = snapshots.iloc[-2] if len(snapshots) > 1 else None
 
     holdings.sort(key=lambda h: h["value"], reverse=True)
-    if demo:
-        from .demo import REBALANCE
-        rules, groups = REBALANCE, {}
-    else:
-        rules, groups = settings.rebalance, settings.rebalance_groups
-    rebalance, rebalance_groups = _rebalance(holdings, rules, invested_total, groups)
+    rebalance, rebalance_groups = _rebalance(holdings, settings.rebalance, invested_total, settings.rebalance_groups)
     for rb in rebalance:
         if rb["status"] != "in band":
             shares = f" (≈{abs(rb['trade_shares']):,.1f} shares)" if np.isfinite(rb["trade_shares"]) else ""

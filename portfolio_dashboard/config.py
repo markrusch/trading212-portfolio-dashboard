@@ -17,6 +17,49 @@ LOG_DIR = ROOT / "logs"
 CONFIG_FILE = ROOT / "config.toml"
 CONFIG_EXAMPLE = ROOT / "config.example.toml"
 
+# Demo mode is a process-wide switch. Everything tied to an account goes through the functions below, so a demo reads
+# and writes only data/demo/ and never sees the live account's report, conversations, targets or trade plan.
+_demo = False
+
+
+def set_demo(on: bool) -> None:
+    global _demo
+    _demo = bool(on)
+
+
+def is_demo() -> bool:
+    return _demo
+
+
+def account_dir() -> Path:
+    return DATA_DIR / ("demo" if _demo else "live")
+
+
+def agent_dir() -> Path:
+    d = DATA_DIR / "demo" / "agent" if _demo else DATA_DIR / "agent"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def report_file() -> Path:
+    return OUTPUT_DIR / ("report_demo.json" if _demo else "report.json")
+
+
+def plan_file() -> Path:
+    return DATA_DIR / "demo" / "trade_plan.json" if _demo else DATA_DIR / "trade_plan.json"
+
+
+def targets_file() -> Path:
+    """The TOML file holding [rebalance] and [rebalance_groups]: config.toml, or the demo's own copy."""
+    if not _demo:
+        return CONFIG_FILE
+    p = DATA_DIR / "demo" / "targets.toml"
+    if not p.exists():
+        from .demo import TARGETS_TOML
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(TARGETS_TOML, encoding="utf-8")
+    return p
+
 
 @dataclass
 class Settings:
@@ -70,6 +113,9 @@ def load_settings() -> Settings:
     load_dotenv(ROOT / ".env")
     with open(CONFIG_FILE, "rb") as f:
         cfg = tomllib.load(f)
+    if _demo:
+        targets = tomllib.loads(targets_file().read_text(encoding="utf-8"))
+        cfg["rebalance"], cfg["rebalance_groups"] = targets.get("rebalance"), targets.get("rebalance_groups")
 
     t212 = cfg.get("trading212", {})
     email = cfg.get("email", {})

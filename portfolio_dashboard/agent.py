@@ -28,17 +28,27 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
-from .config import DATA_DIR, ROOT
+from .config import CONFIG_FILE, ROOT, agent_dir, is_demo
 from . import research_tools as RT
 
 log = logging.getLogger("dashboard.agent")
 
-AGENT_DIR = DATA_DIR / "agent"
-THREADS_DIR = AGENT_DIR / "threads"
-MEMORY_BASE = AGENT_DIR / "memory"
-FILES_DIR = AGENT_DIR / "files"
-THREADS_DIR.mkdir(parents=True, exist_ok=True)
-FILES_DIR.mkdir(parents=True, exist_ok=True)
+
+def threads_dir() -> Path:
+    d = agent_dir() / "threads"
+    d.mkdir(exist_ok=True)
+    return d
+
+
+def memory_base() -> Path:
+    return agent_dir() / "memory"
+
+
+def files_dir() -> Path:
+    d = agent_dir() / "files"
+    d.mkdir(exist_ok=True)
+    return d
+
 
 DEFAULTS = {"model": "claude-opus-5-5", "effort": "high", "max_steps": 30, "max_cost_per_turn_usd": 3.0,
             "max_tokens": 32000, "web_search": True}
@@ -150,7 +160,7 @@ SEED_MEMORY = """# Investor profile (seeded with the dashboard's defaults; updat
 def agent_settings() -> dict:
     import tomllib
     try:
-        with open(ROOT / "config.toml", "rb") as f:
+        with open(CONFIG_FILE, "rb") as f:
             cfg = (tomllib.load(f).get("agent") or {})
     except Exception:
         cfg = {}
@@ -206,7 +216,7 @@ def memory_tool():
             self._guard(command.insert_text, command.path)
             return super().insert(command)
 
-    m = GuardedMemory(base_path=str(MEMORY_BASE))
+    m = GuardedMemory(base_path=str(memory_base()))
     root = m.memory_root
     if not any(root.rglob("*.md")):
         (root / "investor_profile.md").write_text(SEED_MEMORY, encoding="utf-8")
@@ -214,7 +224,7 @@ def memory_tool():
 
 
 def list_memory() -> list[dict]:
-    root = MEMORY_BASE / "memories"
+    root = memory_base() / "memories"
     if not root.exists():
         return []
     out = []
@@ -227,7 +237,7 @@ def list_memory() -> list[dict]:
 
 
 def delete_memory(path: str) -> bool:
-    root = (MEMORY_BASE / "memories").resolve()
+    root = (memory_base() / "memories").resolve()
     if not path.startswith("/memories/"):
         return False
     target = (root / path[len("/memories/"):]).resolve()
@@ -257,7 +267,7 @@ class Thread:
 
     @property
     def path(self) -> Path:
-        return THREADS_DIR / f"{self.id}.json"
+        return threads_dir() / f"{self.id}.json"
 
     def save(self):
         self.updated = datetime.now().isoformat(timespec="seconds")
@@ -270,7 +280,7 @@ class Thread:
     def load(cls, tid: str) -> "Thread | None":
         if not re.fullmatch(r"[A-Za-z0-9\-]{4,60}", tid or ""):
             return None
-        p = THREADS_DIR / f"{tid}.json"
+        p = threads_dir() / f"{tid}.json"
         if not p.exists():
             return None
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -301,7 +311,7 @@ def get_thread(tid: str | None) -> Thread:
 
 def list_threads() -> list[dict]:
     out = []
-    for p in sorted(THREADS_DIR.glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:100]:
+    for p in sorted(threads_dir().glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:100]:
         try:
             d = json.loads(p.read_text(encoding="utf-8"))
             out.append({"id": d["id"], "title": d.get("title"), "updated": d.get("updated"), "cost_usd": round(d.get("usage", {}).get("cost_usd", 0), 3),
@@ -317,7 +327,7 @@ def delete_thread(tid: str) -> bool:
         return False
     with _threads_lock:
         _threads.pop(tid, None)
-    p = THREADS_DIR / f"{tid}.json"
+    p = threads_dir() / f"{tid}.json"
     if re.fullmatch(r"[A-Za-z0-9\-]{4,60}", tid or "") and p.exists():
         p.unlink()
         return True
@@ -349,7 +359,8 @@ def _context_note() -> str:
         snap = RT.get_framework_snapshot("settings")
         when = snap.get("_received") if isinstance(snap, dict) else None
         return (f"[Context] Today is {datetime.now():%A %d %B %Y, %H:%M}. Dashboard prices to {R['meta']['price_date']}, report generated "
-                f"{R['meta']['generated']}. Framework snapshot from the page: {when or 'not available'}.")
+                f"{R['meta']['generated']}. Framework snapshot from the page: {when or 'not available'}."
+                + (" This is the demo account: the holdings, cash and transactions are fictional, market data is real." if is_demo() else ""))
     except Exception:
         return f"[Context] Today is {datetime.now():%A %d %B %Y, %H:%M}."
 
@@ -427,7 +438,7 @@ def collect_files(t: "Thread", content: list) -> list[dict]:
             name = re.sub(r"[^A-Za-z0-9._\- ]", "_", name)[:120]
             if name in (".", ".."):
                 name = fid
-            folder = FILES_DIR / t.id
+            folder = files_dir() / t.id
             folder.mkdir(parents=True, exist_ok=True)
             if (folder / name).exists():
                 stem, dot, ext = name.rpartition(".")
@@ -444,8 +455,8 @@ def collect_files(t: "Thread", content: list) -> list[dict]:
 def file_path(tid: str, name: str) -> Path | None:
     if not re.fullmatch(r"[A-Za-z0-9\-]{4,60}", tid or "") or not name or os.path.basename(name) != name:
         return None
-    p = (FILES_DIR / tid / name).resolve()
-    root = (FILES_DIR / tid).resolve()
+    p = (files_dir() / tid / name).resolve()
+    root = (files_dir() / tid).resolve()
     return p if str(p).startswith(str(root) + os.sep) and p.is_file() else None
 
 

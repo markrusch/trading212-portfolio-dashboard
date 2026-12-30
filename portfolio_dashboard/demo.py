@@ -30,13 +30,12 @@ SAMPLE = [  # T212 ticker, Yahoo symbol, name, ISIN, instrument currency, type, 
 ]
 YAHOO = {row[0]: row[1] for row in SAMPLE}
 
-# Used instead of the [rebalance] section of config.toml, so a demo never shows real targets.
-REBALANCE = {
-    "IWDAa_EQ": {"target": 42, "low": 36, "high": 48},
-    "IS3Nd_EQ": {"target": 15, "low": 12, "high": 18},
-    "EUNAd_EQ": {"target": 5, "low": 3, "high": 7, "name": "iShares Core Global Aggregate Bond EUR Hedged (Acc)",
-                 "symbol": "EUNA.DE"},
-}
+# Starting targets of the demo, copied to data/demo/targets.toml, where the research agent can change them.
+TARGETS_TOML = """[rebalance]
+"IWDAa_EQ" = { target = 42, low = 36, high = 48 }
+"IS3Nd_EQ" = { target = 15, low = 12, high = 18 }
+"EUNAd_EQ" = { target = 5, low = 3, high = 7, name = "iShares Core Global Aggregate Bond EUR Hedged (Acc)", symbol = "EUNA.DE" }
+"""
 
 MERCHANTS = [  # name, Trading 212 category, payments per month, lowest and highest amount
     ("Greenfield Supermarket", "RETAIL_STORES", 6, 14, 62),

@@ -18,10 +18,14 @@ import numpy as np
 import pandas as pd
 
 from . import marketdata as md
-from .config import DATA_DIR
+from .config import agent_dir
 
-REPORTS_DIR = DATA_DIR / "agent" / "reports"
-REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+def reports_dir() -> Path:
+    d = agent_dir() / "reports"
+    d.mkdir(exist_ok=True)
+    return d
+
 
 
 # ---------------------------------------------------------------- helpers
@@ -400,13 +404,13 @@ def save_research_report(title: str, symbols: list[str], markdown: str) -> dict:
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "report"
     rid = f"{datetime.now():%Y%m%d-%H%M}-{slug}"
     head = {"id": rid, "title": title[:200], "symbols": [s for s in symbols if isinstance(s, str)][:10], "date": datetime.now().isoformat(timespec="seconds")}
-    (REPORTS_DIR / f"{rid}.md").write_text("<!--" + json.dumps(head) + "-->\n" + markdown[:60_000], encoding="utf-8")
+    (reports_dir() / f"{rid}.md").write_text("<!--" + json.dumps(head) + "-->\n" + markdown[:60_000], encoding="utf-8")
     return {"saved": rid}
 
 
 def list_reports() -> list[dict]:
     out = []
-    for p in sorted(REPORTS_DIR.glob("*.md"), reverse=True)[:100]:
+    for p in sorted(reports_dir().glob("*.md"), reverse=True)[:100]:
         txt = p.read_text(encoding="utf-8")
         m = re.match(r"<!--(.*?)-->\n", txt, re.S)
         head = json.loads(m.group(1)) if m else {"id": p.stem, "title": p.stem}
@@ -417,7 +421,7 @@ def list_reports() -> list[dict]:
 def delete_report(rid: str) -> bool:
     if not re.fullmatch(r"[a-z0-9\-]{4,80}", rid or ""):
         return False
-    p = REPORTS_DIR / f"{rid}.md"
+    p = reports_dir() / f"{rid}.md"
     if p.exists():
         p.unlink()
         return True

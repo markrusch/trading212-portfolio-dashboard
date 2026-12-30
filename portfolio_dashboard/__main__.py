@@ -17,7 +17,7 @@ import traceback
 import webbrowser
 from datetime import date
 
-from .config import DATA_DIR, LOG_DIR, OUTPUT_DIR, ensure_local_files, load_settings
+from .config import DATA_DIR, LOG_DIR, OUTPUT_DIR, ensure_local_files, load_settings, set_demo
 
 
 def main() -> int:
@@ -33,6 +33,7 @@ def main() -> int:
     ap.add_argument("--progress", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
 
+    set_demo(args.demo)
     ensure_local_files()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(LOG_DIR / "run.log", encoding="utf-8"), logging.StreamHandler()])

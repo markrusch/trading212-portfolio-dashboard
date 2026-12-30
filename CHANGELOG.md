@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- The research agent works in demo mode, with storage kept separate from the live account
+- Fixed dropped connections on some requests on Windows
+
 ## 1.0.0 - 2026-12-30
 
 First public release.

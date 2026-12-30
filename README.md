@@ -53,13 +53,17 @@ See [docs/features.md](docs/features.md) for every page.
 
 Ask a question such as "What is my weakest holding?" or "Would this ETF improve my portfolio?" The agent, built on Claude, plans the research, runs the analysis and answers with its evidence and the main risks.
 
+![Research agent answering which single stock fits the portfolio worst, with a comparison table and a risk chart](docs/images/agent.png)
+
+<sub>A real, unedited answer about the fictional demo account. It took 50 seconds and cost $0.28. It is an example, not investment advice.</sub>
+
 - **Knows your portfolio.** It works from your holdings, risk, factor exposures, cash buffer and rebalancing targets.
 - **Does the analysis.** It can test how a security would fit alongside your holdings, read financial statements, run a discounted cash flow valuation, compare peers and search the web for recent news.
 - **Shows its work.** Answers can include charts, and in-depth research is saved as a report.
 - **Keeps a record.** It remembers your preferences and logs its ideas with that day's prices, so you can review its past calls.
 - **Leaves you in control.** It cannot trade. It can update your targets and trade plan when you agree, and you can undo each change.
 
-The agent needs your own Anthropic API key, and usage is billed to you. You set a cost limit per question. It is not available in demo mode. Like any AI system it can be wrong, so check its conclusions before acting on them. [Set it up](docs/configuration.md#research-agent).
+The agent needs your own Anthropic API key, and usage is billed to you. You set a cost limit per question. It also works with the demo account (`serve --demo`), which keeps its own separate conversations and settings. Like any AI system it can be wrong, so check its conclusions before acting on them. [Set it up](docs/configuration.md#research-agent).
 
 ## Connect your account
 
