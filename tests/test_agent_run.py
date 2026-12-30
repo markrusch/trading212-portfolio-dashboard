@@ -106,3 +106,20 @@ def test_scout_cannot_test_or_change_anything():
     names = {t["name"] for t in AG._tools({"web_search": False}, "scout")}
     assert {"search_papers", "save_paper"} <= names
     assert not names & {"test_topic", "file_idea", "move_idea", "set_trade_plan", "set_rebalance_rule"}
+
+
+def test_a_run_is_released_only_after_its_last_save(model, monkeypatch):
+    save, at_save = AG.Thread.save, []
+
+    def slow(self):
+        at_save.append(self.running)
+        time.sleep(0.2)
+        save(self)
+    monkeypatch.setattr(AG.Thread, "save", slow)
+    model.script = [say("First"), say("Second")]
+    t = AG.start_turn(None, "hello", None)
+    finish(t)
+    assert t.events[-1]["type"] == "done"  # already sent, so it cannot land in the next run
+    AG.start_turn(t.id, "go on", None)
+    finish(t)
+    assert all(at_save) and [e["type"] for e in t.events].count("done") == 1

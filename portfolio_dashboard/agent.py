@@ -895,6 +895,10 @@ def _run(t: Thread, text: str):
                       "ideas": disp["summary"]["ideas_logged"]}
         except Exception:
             log.exception("summary failed")
-        t.running = False
-        t.save()
-        t.emit({"type": "done", "turn_cost": turn_cost, "thread_cost": t.usage["cost_usd"]})
+        try:
+            t.save()
+        except Exception:
+            log.exception("Could not save the conversation")
+        with t.lock:  # released last, in one step: a quick follow-up must not meet this run's save or its "done"
+            t.emit({"type": "done", "turn_cost": turn_cost, "thread_cost": t.usage["cost_usd"]})
+            t.running = False
