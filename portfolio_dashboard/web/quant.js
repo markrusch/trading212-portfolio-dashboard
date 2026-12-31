@@ -360,6 +360,7 @@
   // runs in small chunks (one rebalance per tick) so the page stays responsive; result cached
   function qWalk(o, onProgress) {
     const key = ['walk', o.uni, o.ret, o.cov, o.cap, o.erp, o.mom, benchName()].join('|');
+    if (IN_WORKER) return new Promise(() => {}); // the page runs this one itself, in small steps with a progress bar
     if (QC.has(key)) return Promise.resolve(QC.get(key));
     if (QC.has(key + '|run')) return QC.get(key + '|run');
     const job = new Promise(resolve => {
@@ -1212,7 +1213,7 @@
       const C = ledoitWolf(cols).C.map(r => r.map(v => v * 52));
       const mus = Object.fromEntries(MODELS3.map(m => [m, qMu(assets, cols, m, o.erp)]));
       const muE = assets.map((_, i) => mean(MODELS3.map(m => mus[m][i])));
-      const w0 = curWeights(assets); const wT = resampledTarget(assets, cols, o.erp, o.cap); const eig = jacobiEigen(C);
+      const w0 = curWeights(assets); const wT = memo(`rt|${o.uni}|${o.erp}|${o.cap}`, () => resampledTarget(assets, cols, o.erp, o.cap)); const eig = jacobiEigen(C);
       const fb = loadingsOf((D.meta.benchmark_symbols || {})[D.meta.default_benchmark]) || {};
       const pr = cols[0].map((_, t) => sum(cols.map((c, i) => w0[i] * c[t]))); const vp = cov(pr, pr);
       // asset characteristics (what a candidate looks like)
@@ -1542,11 +1543,12 @@
 
   // ================================================================== tab
   const QVIEWS = [['plan', 'Next trades', qPlanView],['risk', 'Risk model', qRiskView], ['evt', 'Extreme tails', qEvtView], ['div', 'Diversification', qDivView], ['fund', 'Fundamentals', qFundView], ['opt', 'Optimiser', qOptView], ['mc', 'Projection', qMcView], ['skill', 'Skill or luck', qSkillView], ['crisis', 'Crisis replay', qCrisisView]];
+  const quantNav = () => `<div class="qnav" role="tablist" aria-label="Quant sections">${QVIEWS.map(([k, l]) => `<button role="tab" aria-selected="${k === S.qView}" class="${k === S.qView ? 'on' : ''}" data-qv="${k}">${l}</button>`).join('')}</div>`;
+  const bindQuantNav = el => $$('[data-qv]', el).forEach(b => b.addEventListener('click', () => { S.qView = b.dataset.qv; store.set('qView', S.qView); render(); }));
   function renderQuant(el) {
     if (!D.weekly || !D.weekly.dates || D.weekly.dates.length < 30) { el.innerHTML = card('Quant lab', '<p class="mut">Needs at least 30 weeks of price history.</p>'); return; }
     const v = QVIEWS.find(x => x[0] === S.qView) || QVIEWS[0];
-    el.innerHTML = `<div class="qnav" role="tablist" aria-label="Quant sections">${QVIEWS.map(([k, l], i) => `<button role="tab" aria-selected="${k === v[0]}" class="${k === v[0] ? 'on' : ''}" data-qv="${k}"><span class="qn">${i + 1}</span>${l}</button>`).join('')}</div><div id="qbody"></div>`;
-    $$('[data-qv]', el).forEach(b => b.addEventListener('click', () => { S.qView = b.dataset.qv; store.set('qView', S.qView); render(); }));
+    el.innerHTML = quantNav() + '<div id="qbody"></div>'; bindQuantNav(el);
     const nav = $('.qnav', el), on = $('.qnav .on', el); // keep the active section visible on narrow screens
     if (nav && on && nav.scrollWidth > nav.clientWidth) nav.scrollLeft = on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2;
     v[2]($('#qbody', el));

@@ -208,6 +208,6 @@ def render_email(r: dict) -> tuple[str, str]:
 {_h2("Savings") + savings_html if savings_html else ""}
 {_h2("Stress tests")}{stress_html}
 {"<ul style='font-size:12px;color:" + INK2 + "'>" + notes + "</ul>" if notes else ""}
-<p style="font-size:12px;color:{MUT};margin-top:24px">The full interactive dashboard is attached as dashboard.html (open it in a browser): holdings drill-down, real account history, VaR settings, scenario builder, factor and country views. For a live version with a Refresh button, double-click “Open Dashboard.bat” in the Investments folder. Risk figures use current holdings at today's weights over historical prices; not investment advice.</p>
+<p style="font-size:12px;color:{MUT};margin-top:24px">The full interactive dashboard is attached as dashboard.html (open it in a browser): holdings drill-down, real account history, VaR settings, scenario builder, factor and country views. For a live version with a Refresh button, run <code>python -m portfolio_dashboard serve</code>. Risk figures use current holdings at today's weights over historical prices; not investment advice.</p>
 </div></body></html>"""
     return subject, html

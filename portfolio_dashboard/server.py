@@ -19,7 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .config import DATA_DIR, OUTPUT_DIR, ROOT, load_settings, report_file, set_demo
-from .payload import build_payload, payload_json, render_app
+from .payload import ASSETS, asset, build_payload, payload_json, render_app
 
 log = logging.getLogger("dashboard.server")
 STALE_AFTER = 2 * 3600  # rebuild on start-up if the saved report is older than this
@@ -153,11 +153,11 @@ class Handler(BaseHTTPRequestHandler):
         host = (self.headers.get("Host") or "").split(":")[0]
         return host in ("127.0.0.1", "localhost")
 
-    def _send(self, code: int, body: bytes, ctype: str = "application/json"):
+    def _send(self, code: int, body: bytes, ctype: str = "application/json", cache: str = "no-store"):
         self.send_response(code)
         self.send_header("Content-Type", ctype + ("; charset=utf-8" if ctype.startswith(("text/", "application/json")) else ""))
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache)
         self.end_headers()
         self.wfile.write(body)
 
@@ -191,6 +191,13 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path in ("/", "/index.html"):
             return self._send(200, render_app(None, live=True).encode("utf-8"), "text/html")
+        if path.startswith("/assets/"):  # code and fonts only; account data is never cached by the browser
+            name = path[len("/assets/"):]
+            hit = asset(name)
+            if not hit:
+                return self._send(404, b"not found", "text/plain")
+            current = self.path.endswith("?v=" + hit[1])  # the address holds the content hash, so it can be kept for good
+            return self._send(200, hit[0], ASSETS[name], "public, max-age=31536000, immutable" if current else "no-cache")
         if path == "/api/report":
             data = _load_json()
             return self._send(200, data) if data else self._send(204, b"")

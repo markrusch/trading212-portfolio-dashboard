@@ -1,6 +1,7 @@
 """Request checks of the local server, and the demo mode's isolation from the live account."""
 import http.client
 import json
+import re
 import threading
 from http.server import ThreadingHTTPServer
 
@@ -39,7 +40,27 @@ OK = {"X-Requested-With": "dashboard", "Content-Type": "application/json"}
 
 def test_page_is_served(call):
     status, body = call("GET", "/")
-    assert status == 200 and b"Portfolio Dashboard" in body
+    assert status == 200 and b"Rusch-Fund" in body
+
+
+def test_live_page_needs_no_outside_server(call):
+    body = call("GET", "/")[1].decode()
+    linked = re.findall(r'(?:src|href)="([^"#]+)"', body) + re.findall(r"url\(([^)]+)\)", body)
+    assert linked and all(u.startswith(("/assets/", "data:")) for u in linked)
+    for name in ("app.js", "app.css", "plotly.min.js", "archivo.woff2"):
+        status, data = call("GET", re.search(rf"/assets/{re.escape(name)}\?v=\w+", body).group())
+        assert status == 200 and len(data) > 1000
+
+
+@pytest.mark.parametrize("path", ["/assets/../server.py", "/assets/..%2f..%2f.env", "/assets/README.md", "/assets/"])
+def test_only_listed_assets_are_served(call, path):
+    assert call("GET", path)[0] == 404
+
+
+def test_snapshot_is_one_file():
+    from portfolio_dashboard.payload import render_app
+    html = render_app(None, live=False)
+    assert "/assets/app" not in html and "data:font/woff2;base64," in html and "<!--__" not in html
 
 
 def test_foreign_host_header_is_refused(call):

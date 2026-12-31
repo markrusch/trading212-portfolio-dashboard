@@ -73,7 +73,7 @@ web_search = true                # web search and page reading
 
 # Rebalancing bands: target weight and allowed range, in % of invested holdings. Keys are Trading 212 tickers.
 # Funds you don't hold yet also need name and symbol (Yahoo). The research agent can edit this section on request;
-# every change is backed up and can be undone on Overview > Trades.
+# every change is backed up and can be undone on the Trades page.
 [rebalance]
 # "IS3Nd_EQ" = { target = 10, low = 8, high = 12 }
 
