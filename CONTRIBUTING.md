@@ -9,13 +9,13 @@ Bug reports and pull requests are welcome. For a larger change, open an issue fi
 
 **Never include real account data** in an issue, test or screenshot. Use the demo account.
 
-The Trading 212 client stays read-only: pull requests that place or change orders will not be accepted.
+The Trading 212 and Saxo clients stay read-only: pull requests that place or change orders will not be accepted.
 
 ## Code layout
 
 | Path | Purpose |
 |---|---|
-| `trading212.py`, `marketdata.py`, `fundamentals.py` | Fetch account and market data |
+| `trading212.py`, `saxo.py`, `marketdata.py`, `fundamentals.py` | Fetch account and market data |
 | `history.py`, `spending.py` | Rebuild account history and categorise spending |
 | `risk.py`, `factors.py`, `quant.py`, `countries.py` | Calculations |
 | `report.py`, `payload.py` | Combine everything into the JSON the page reads |

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- New design, called Rusch-Fund: a logo, an opening screen, a loading animation, light and dark themes, and a glass bar with every page in one row
+- New account chart: switch between value, gain and return, read any day, and drag to measure between two dates
+- Overview: *Do next* lists the open trades, and the holdings map can be coloured by session, month, year or your own result
+- Trades has its own page (`P`) and shows how many are left to do
+- Holdings: cash per broker, what is free to invest and the account total
+- Phones get a bottom menu, and trades are shown as cards
+- Much faster: charts load after the first paint and are drawn when you scroll to them, pages are kept once drawn, and the Quant calculations run in the background
+- The live dashboard loads its chart library and font from your own computer, no longer from outside servers
+- Fixed: blurring amounts (`H`) now also hides amounts inside sentences
+- Optional Saxo Bank account, read-only: holdings and cash at both brokers in one overview
+- Value, cash and share per broker on the Overview, a broker switch on Holdings, and a setting for the broker that new savings go to
+- A fund held only at Saxo now counts for its rebalancing rule
 - Strategy lab on the Ideas page: seven strategies with their economic logic, tested on decades of data after costs
 - Test a raw hypothesis in your own words, such as "buy last year's best S&P 500 share": your exact rule first, then variations across groups, lookbacks and holding periods, compared with luck
 - Index tests use the members of that time (S&P 500 since 1996, Nasdaq-100 since 2003), 21 countries and 49 industries

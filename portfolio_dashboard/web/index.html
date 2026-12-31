@@ -2,93 +2,75 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Portfolio Dashboard</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232445c8'/%3E%3Cpath d='M7 22l6-6 4 3 7-8' stroke='white' stroke-width='3' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3Ccircle cx='24' cy='11' r='3' fill='%23f2be3a'/%3E%3C/svg%3E">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400&display=swap">
-<script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
-<style>/*__CSS__*/</style>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rusch-Fund</title>
+<meta name="theme-color" content="#072a31">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23072a31'/%3E%3Cg transform='translate(4.4 4.2) scale(.74)'%3E%3Cpath d='M4 4h6v24H4zM12.4 21.8h6.8l6.3 6.2h-7.3z' fill='%23fff'/%3E%3Cpath d='M12.4 6.5h4.4a5.2 5.2 0 0 1 0 10.4h-4.4' fill='none' stroke='%23ffc533' stroke-width='5'/%3E%3C/g%3E%3C/svg%3E">
+<!--__HEAD__-->
 </head>
 <body>
+<!-- opening screen: once per browser tab, on top of the page while it loads; any click or key skips it -->
+<script>try{if(!sessionStorage.rfOpened&&!matchMedia('(prefers-reduced-motion: reduce)').matches){sessionStorage.rfOpened=1;document.documentElement.classList.add('opening')}}catch(e){}</script>
+<div class="opener" id="opener" aria-hidden="true"><div class="op-in"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="m-stem" d="M4 4h6v24H4z"/><path class="m-bowl" d="M12.4 6.5h4.4a5.2 5.2 0 0 1 0 10.4h-4.4" pathLength="1"/><path class="m-leg" d="M12.4 21.8h6.8l6.3 6.2h-7.3z"/></svg><div class="op-t"><span>Rusch-Fund</span></div></div></div>
+<script>(function(){var h=document.documentElement,o=document.getElementById('opener');function end(){h.classList.remove('opening');o.remove();removeEventListener('keydown',key,true)}
+function key(e){if(e.ctrlKey||e.metaKey||e.altKey){end();return}e.preventDefault();e.stopPropagation();end()}
+if(!h.classList.contains('opening')){o.remove();return}addEventListener('keydown',key,true);o.addEventListener('pointerdown',end);o.addEventListener('animationend',function(e){if(e.target===o)end()});setTimeout(end,4000)})()</script>
 <!--__BOOT__-->
-<header class="top">
-  <div class="top-inner">
-    <div class="brand">
-      <svg viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
-        <rect width="32" height="32" rx="9" fill="var(--brand)"/>
-        <path d="M7 22l6-6 4 3 7-8" stroke="var(--brand-ink)" stroke-width="2.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-        <circle cx="24" cy="11" r="3" fill="var(--gold)"/>
-      </svg>
-      <div style="min-width:0">
-        <div class="brand-title">Portfolio</div>
-        <div class="brand-sub" id="status-line">Loading…</div>
+<a class="skip" href="#main" id="skip">Skip to content</a>
+<div class="stage">
+  <header class="top">
+    <div class="top-inner">
+      <a class="logo" href="#overview" aria-label="Rusch-Fund, go to the overview">
+        <svg class="mark" id="mark" width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path class="m-stem" d="M4 4h6v24H4z"/><path class="m-bowl" d="M12.4 6.5h4.4a5.2 5.2 0 0 1 0 10.4h-4.4" pathLength="1"/><path class="m-leg" d="M12.4 21.8h6.8l6.3 6.2h-7.3z"/></svg>
+        <span class="logo-t">Rusch-Fund</span>
+      </a>
+      <div class="page-id">
+        <h1 id="page-title">Overview</h1>
+        <div class="fresh" id="status-line">Loading…</div>
+      </div>
+      <div class="top-actions">
+        <button class="search-btn" id="search-btn" title="Search holdings, pages and actions (Ctrl K)" aria-label="Search holdings, pages and actions">
+          <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span class="grow">Search or jump to</span><kbd id="kbd-k">Ctrl K</kbd>
+        </button>
+        <label class="select" title="Benchmark used across the dashboard">
+          <span>vs</span><select id="bench-select" aria-label="Benchmark"></select>
+        </label>
+        <button class="btn ghost icon" id="privacy-btn" title="Blur amounts (H)" aria-label="Blur amounts" aria-pressed="false"></button>
+        <button class="btn ghost icon" id="theme-btn" title="Theme (light / dark / auto)" aria-label="Switch theme"></button>
+        <button class="btn ghost ag-head-btn" id="agent-btn" title="Ask the research agent (A)" aria-label="Open the research agent">
+          <span class="ag-ai">AI</span><span class="ag-btn-l">Ask</span><i class="ag-btn-dot" aria-hidden="true"></i>
+        </button>
+        <div class="refresh-pair">
+          <button class="btn primary" id="refresh-btn" title="Fetch the latest data from your brokers and the markets (R)" aria-label="Refresh data">
+            <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span id="refresh-label">Refresh</span>
+          </button>
+          <button class="btn primary" id="auto-btn" aria-pressed="false" title="Refresh automatically every 15 minutes while open">Auto</button>
+        </div>
       </div>
     </div>
-    <div class="top-actions">
-      <button class="search-btn" id="search-btn" title="Search holdings, pages and actions (Ctrl K)" aria-label="Search holdings, pages and actions">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-        <span class="grow">Jump to…</span><kbd id="kbd-k">Ctrl K</kbd>
-      </button>
-      <button class="btn ghost ag-head-btn" id="agent-btn" title="Ask the research agent (A)" aria-label="Open the research agent">
-        <span class="ag-ai">AI</span><span class="ag-btn-l">Ask</span><i class="ag-btn-dot" aria-hidden="true"></i>
-      </button>
-      <label class="select" title="Benchmark used across the dashboard">
-        <span>vs</span><select id="bench-select" aria-label="Benchmark"></select>
-      </label>
-      <button class="btn ghost icon" id="privacy-btn" title="Blur amounts (H)" aria-label="Blur amounts" aria-pressed="false"></button>
-      <button class="btn ghost icon" id="theme-btn" title="Theme (light / dark / auto)" aria-label="Toggle theme"></button>
-      <button class="btn ghost" id="auto-btn" title="Refresh automatically every 15 minutes while open">Auto</button>
-      <button class="btn primary" id="refresh-btn" title="Fetch the latest data from Trading 212 and the markets (R)">
-        <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-        <span id="refresh-label">Refresh</span>
-      </button>
-    </div>
-  </div>
-  <nav class="tabs" id="tabs" aria-label="Sections">
-    <span class="ind" id="tab-ind" aria-hidden="true"></span>
-    <a href="#overview" data-tab="overview">Overview</a>
-    <a href="#holdings" data-tab="holdings">Holdings</a>
-    <a href="#performance" data-tab="performance">Performance</a>
-    <a href="#risk" data-tab="risk">Risk</a>
-    <a href="#factors" data-tab="factors">Factors</a>
-    <a href="#quant" data-tab="quant">Quant</a>
-    <a href="#agent" data-tab="agent">Agent</a>
-    <a href="#countries" data-tab="countries">Countries</a>
-    <a href="#savings" data-tab="savings">Savings</a>
-    <a href="#activity" data-tab="activity">Activity</a>
-    <a href="#ideas" data-tab="ideas">Ideas</a>
-    <a href="#method" data-tab="method">Method</a>
-  </nav>
+  </header>
+  <nav class="glass" id="tabs" aria-label="Pages"><div class="nav-tabs" id="nav-tabs"><!-- filled by app.js --></div></nav>
   <div class="progress" id="progress"><div class="bar"></div></div>
-</header>
-<div class="banner" id="banner" hidden></div>
-<main class="wrap" id="main">
-  <section class="tab" data-tab="overview"></section>
-  <section class="tab" data-tab="holdings"></section>
-  <section class="tab" data-tab="performance"></section>
-  <section class="tab" data-tab="risk"></section>
-  <section class="tab" data-tab="factors"></section>
-  <section class="tab" data-tab="quant"></section>
-  <section class="tab" data-tab="agent"></section>
-  <section class="tab" data-tab="countries"></section>
-  <section class="tab" data-tab="savings"></section>
-  <section class="tab" data-tab="activity"></section>
-  <section class="tab" data-tab="ideas"></section>
-  <section class="tab" data-tab="method"></section>
-  <div class="empty" id="empty" hidden>
-    <div class="spinner"></div>
-    <div id="empty-text">Preparing your dashboard…</div>
-  </div>
-</main>
+  <div class="banner" id="banner" hidden></div>
+  <main class="wrap" id="main" tabindex="-1">
+    <div id="pages"><!-- one section per page, filled by app.js --></div>
+    <div class="empty" id="empty">
+      <div class="sk sk-hero loader"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="m-stem" d="M4 4h6v24H4z"/><path class="m-bowl" d="M12.4 6.5h4.4a5.2 5.2 0 0 1 0 10.4h-4.4" pathLength="1"/><path class="m-leg" d="M12.4 21.8h6.8l6.3 6.2h-7.3z"/></svg><div id="empty-text" role="status">Loading your portfolio…</div></div><div class="sk-row"><div class="sk"></div><div class="sk"></div></div>
+    </div>
+  </main>
+</div>
+<nav class="dock" id="dock" aria-label="Main sections"></nav>
+<button class="to-top" id="to-top" aria-label="Back to the top" title="Back to the top" tabindex="-1"><svg class="ring" viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="23.5"/><circle class="r-on" cx="26" cy="26" r="23.5" pathLength="1"/></svg><svg class="mark" width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><path class="m-stem" d="M4 4h6v24H4z"/><path class="m-bowl" d="M12.4 6.5h4.4a5.2 5.2 0 0 1 0 10.4h-4.4" pathLength="1"/><path class="m-leg" d="M12.4 21.8h6.8l6.3 6.2h-7.3z"/></svg></button>
 <div class="scrim" id="scrim" hidden></div>
-<aside class="drawer" id="drawer" aria-hidden="true">
-  <button class="btn ghost icon drawer-close" id="drawer-close" aria-label="Close">✕</button>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-label="Holding details" tabindex="-1" inert>
+  <div class="drawer-bar"><button class="btn ghost icon" id="drawer-prev" aria-label="Previous holding" title="Previous holding (←)">←</button><button class="btn ghost icon" id="drawer-next" aria-label="Next holding" title="Next holding (→)">→</button><button class="btn ghost icon" id="drawer-close" aria-label="Close" title="Close (Esc)">✕</button></div>
   <div id="drawer-body"></div>
 </aside>
 <div id="modal-root"></div>
+<div class="tip" id="tip" hidden></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<script>/*__JS__*/</script>
+<!--__SCRIPT__-->
 </body>
 </html>

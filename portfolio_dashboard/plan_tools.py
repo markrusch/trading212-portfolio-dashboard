@@ -3,7 +3,7 @@
 What the agent may change (and nothing else):
   - config.toml  [rebalance] and [rebalance_groups.*]  (targets, bands, sleeve budgets). The rest of the file is
     left byte-for-byte as it was.
-  - data/trade_plan.json  (this month's trades and the recurring monthly plan shown on Overview > Trades).
+  - data/trade_plan.json  (this month's trades and the recurring monthly plan shown on the Trades page).
 Every write is validated, backed up first (data/agent/backups/), logged (data/agent/changes.jsonl) and can be undone
 from the dashboard. The agent cannot edit code, other settings, or trade.
 """
@@ -277,7 +277,7 @@ def set_rule(ticker: str, action: str, target, low, high, name: str, symbol: str
         summary = (f"{rule['name']}: target {rule['target']}% (band {rule['low']}–{rule['high']}%)"
                    + (f", was {before.get('target')}% ({before.get('low')}–{before.get('high')}%)" if before else ", new"))
     entry = write_rebalance(rules, groups, summary, reason)
-    return {"changed": summary, "change_id": entry["id"], "refresh": _refresh(), "undo": "the investor can undo this on Overview > Trades"}
+    return {"changed": summary, "change_id": entry["id"], "refresh": _refresh(), "undo": "the investor can undo this on the Trades page"}
 
 
 def set_group(group_id: str, action: str, name: str, target, low, high, members: list, initial_budget, monthly_budget, note: str, reason: str) -> dict:
@@ -322,7 +322,7 @@ def set_group(group_id: str, action: str, name: str, target, low, high, members:
                    f"€{g.get('initial_budget_eur', 0):,} first, then €{g.get('monthly_budget_eur', 0):,}/month"
                    + (f"; was {before.get('target')}%" if before else ", new"))
     entry = write_rebalance(rules, groups, summary, reason)
-    return {"changed": summary, "change_id": entry["id"], "refresh": _refresh(), "undo": "the investor can undo this on Overview > Trades"}
+    return {"changed": summary, "change_id": entry["id"], "refresh": _refresh(), "undo": "the investor can undo this on the Trades page"}
 
 
 def set_plan(args: dict, source: str = "agent") -> dict:
@@ -384,8 +384,8 @@ def set_plan(args: dict, source: str = "agent") -> dict:
                    + (" (replaced the previous plan)" if prev else ""))
         entry = _log_change("trade_plan.json", old, "plan", summary, str(args.get("reason") or ""), source)
         _atomic_write(plan_file(), json.dumps(plan, indent=1, ensure_ascii=False))
-    return {"changed": summary, "change_id": entry["id"], "shown_on": "Overview > Trades (live; no refresh needed)",
-            "undo": "the investor can undo this on Overview > Trades"}
+    return {"changed": summary, "change_id": entry["id"], "shown_on": "Trades page (live; no refresh needed)",
+            "undo": "the investor can undo this on the Trades page"}
 
 
 def dashboard_settings() -> dict:
@@ -399,6 +399,7 @@ def dashboard_settings() -> dict:
                                              for r in R.get("rebalance") or []],
         "groups_status_at_last_refresh": R.get("rebalance_groups") or [],
         "report_generated": (R.get("meta") or {}).get("generated"),
+        "new_money_broker": (cfg.get("brokers") or {}).get("new_money"),
         "trade_plan": load_plan(),
         "recent_changes": list_changes(10),
         "how_it_works": "Weights are % of invested holdings (cash excluded). Rules are keyed by Trading 212 ticker. Group members' "
@@ -425,7 +426,7 @@ _REC = {"type": "object", "additionalProperties": False,
 TOOLS = [
     {"name": "get_dashboard_settings",
      "description": "The investor's rebalancing rules and sleeves exactly as in config.toml, their status at the last refresh, the trade "
-                    "plan shown on Overview > Trades, and the most recent edits (yours and undos). Read this before changing anything.",
+                    "plan shown on the Trades page, and the most recent edits (yours and undos). Read this before changing anything.",
      "input_schema": {"type": "object", "properties": {}, "required": [], "additionalProperties": False}},
     {"name": "set_rebalance_rule",
      "description": "Add, change or remove ONE rebalancing target in config.toml (weight in % of invested money, with a band). Only use "
@@ -453,7 +454,7 @@ TOOLS = [
                                      "monthly_budget_eur": {"type": "number", "description": "0 for none"},
                                      "note": {"type": "string"}, "reason": {"type": "string"}}}},
     {"name": "set_trade_plan",
-     "description": "Replace the trade plan shown on Overview > Trades: one-off trades per month (this month's orders) and recurring "
+     "description": "Replace the trade plan shown on the Trades page: one-off trades per month (this month's orders) and recurring "
                     "monthly buys, plus the projection assumptions and what to watch. Use after the investor agrees on a plan. The page "
                     "projects weights month by month and ticks trades off when Trading 212 shows the fill. Backed up and undoable.",
      "input_schema": {"type": "object", "additionalProperties": False,

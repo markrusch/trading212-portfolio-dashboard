@@ -218,7 +218,7 @@
     drawControls(); agIndicator();
   }
   function fitChat() { // the input box always stays on screen, whatever is above the chat
-    const m = $('.ag-main'); if (m) m.style.height = Math.max(420, innerHeight - (m.getBoundingClientRect().top + scrollY) - 14) + 'px';
+    const m = $('.ag-main'); if (m) m.style.height = Math.max(420, innerHeight - (m.getBoundingClientRect().top + scrollY) - 14 - ($('#dock').offsetHeight || 0)) + 'px';
   }
   function drawControls() {
     const btn = $('#ag-send'), stop = $('#ag-stop'), ta = $('#ag-input'); if (!btn) return;
@@ -278,7 +278,7 @@
       if (finished) {
         AG.running = false; AG.stopping = false; AG.unseen = S.tab !== 'agent'; await loadThread(AG.thread);
         const edits = (([...AG.display].reverse().find(x => x.role === 'assistant') || {}).parts || []).filter(p => p.kind === 'tool' && /^set_(rebalance_rule|rebalance_group|trade_plan)$/.test(p.name) && !p.error);
-        if (edits.length) { toast('The agent changed your dashboard · see Overview › Trades'); afterPlanChange(edits.some(p => p.name !== 'set_trade_plan')); } loadThreads(); if (AG.side === 'journal') loadJournal(); if (AG.side === 'memory') loadMemory(); if (AG.side === 'reports') loadReports();
+        if (edits.length) { toast('The agent changed your dashboard · see the Trades page'); afterPlanChange(edits.some(p => p.name !== 'set_trade_plan')); } loadThreads(); if (AG.side === 'journal') loadJournal(); if (AG.side === 'memory') loadMemory(); if (AG.side === 'reports') loadReports();
         const lastA = [...AG.display].reverse().find(x => x.role === 'assistant'); const ideas = lastA?.summary?.ideas_logged;
         const stopped = lastA?.summary?.status === 'stopped'; loadPipeline();
         toast(stopped ? 'Stopped. What it found so far is kept.' : `Research finished${ideas ? ` · ${plural(ideas, 'idea')} logged` : ''}${AG.unseen ? ' · open Agent to read' : ''}`);
@@ -550,7 +550,7 @@
 
   function renderAgent(el) {
     if (!LIVE) {
-      el.innerHTML = card('Research agent', `<p>The agent runs in the live dashboard, because it needs the local server to call the Claude API with the key in <code>.env</code> (the key never goes to the browser). Open <b>Open Dashboard.bat</b> and come back to this tab.</p>`);
+      el.innerHTML = card('Research agent', `<p>The agent runs in the live dashboard, because it needs the local server to call the Claude API with the key in <code>.env</code> (the key never goes to the browser). Run <code>python -m portfolio_dashboard serve</code> and come back to this tab.</p>`);
       return;
     }
     el.innerHTML = `

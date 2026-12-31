@@ -2,3 +2,6 @@
 *.bat text eol=crlf
 *.ps1 text eol=crlf
 *.png binary
+*.woff2 binary
+portfolio_dashboard/web/vendor/* linguist-vendored
+portfolio_dashboard/web/vendor/plotly.min.js -diff

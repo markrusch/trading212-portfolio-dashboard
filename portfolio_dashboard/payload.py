@@ -1,6 +1,8 @@
 """Turns the report into JSON for the web dashboard, and builds the self-contained HTML file."""
 from __future__ import annotations
 
+import base64
+import hashlib
 import json
 import math
 import re
@@ -91,7 +93,7 @@ def build_payload(r: dict) -> dict:
             "ticker", "symbol", "symbol_verified", "name", "isin", "type", "currency", "quantity", "qty_in_pies",
             "avg_price", "current_price", "value", "cost", "pnl", "pnl_pct", "weight", "weight_total", "day_pl",
             "day_ret", "ret_1m", "ret_ytd", "ret_1y", "vol_1y", "beta", "max_dd_1y", "risk_share", "country_label",
-            "country_method", "countries", "sectors", "top_sector", "opened")},
+            "country_method", "countries", "sectors", "top_sector", "opened", "brokers")},
             "short": _short(h["name"]),
             "price_ccy": r["sym_ccy"].get(s, h.get("currency")),
             "spark": _r(spark.values, 4),
@@ -147,7 +149,9 @@ def build_payload(r: dict) -> dict:
                  "lookback_years": st.lookback_years, "rf": st.risk_free_rate, "factor_region": st.factor_region,
                  "factor_start": ff_any and ff_any["start"], "factor_end": ff_any and ff_any["end"],
                  "crp_updated": (r["country_meta"] or {}).get("updated"), "notes": r["notes"], "coverage": r["coverage"],
-                 "recipients": st.recipients, "benchmark_symbols": st.benchmarks},
+                 "recipients": st.recipients, "benchmark_symbols": st.benchmarks,
+                 "new_money": st.new_money, "saxo_env": st.saxo_env if st.saxo_key and st.saxo_secret else None},
+        "brokers": r.get("brokers") or [],
         "account": {**r["account"], "day_pl": r["day_pl"], "day_ret": r["day_ret"], "net_deposits": r["net_deposits"],
                     "twr": r["twr"], "xirr": r["xirr"], "income_12m": r["income_12m"],
                     "history_start": acct_hist and acct_hist["dates"][0]},
@@ -232,14 +236,58 @@ def payload_json(payload: dict) -> str:
     return json.dumps(payload, separators=(",", ":"), allow_nan=False)
 
 
+ASSETS = {  # everything the live page may load, by served name
+    "app.css": "text/css", "app.js": "text/javascript", "plotly.min.js": "text/javascript",
+    "archivo.woff2": "font/woff2", "world_110m.json": "application/json",
+}
+JS_PARTS = {"/*__VIZ__*/": "viz.js", "/*__QUANT__*/": "quant.js", "/*__AGENT__*/": "agent.js"}
+PLOTLY_CDN = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"
+_assets: dict[str, tuple[tuple, bytes, str]] = {}
+
+
+def asset(name: str) -> tuple[bytes, str] | None:
+    """A web asset and its content hash. Re-read only when a source file changes, so edits show on the next load."""
+    if name not in ASSETS:
+        return None
+    files = [WEB / f for f in ("app.js", *JS_PARTS.values())] if name == "app.js" \
+        else [WEB / name if name == "app.css" else WEB / "vendor" / name]
+    stamp = tuple(f.stat().st_mtime_ns for f in files)
+    hit = _assets.get(name)
+    if hit is None or hit[0] != stamp:
+        body = files[0].read_bytes()
+        if name == "app.js":
+            for (mark, _), f in zip(JS_PARTS.items(), files[1:]):
+                body = body.replace(mark.encode(), f.read_bytes())
+        hit = _assets[name] = (stamp, body, hashlib.sha256(body).hexdigest()[:12])
+    return hit[1], hit[2]
+
+
+def asset_url(name: str) -> str:
+    return f"/assets/{name}?v={asset(name)[1]}"
+
+
 def render_app(payload: dict | None, live: bool) -> str:
-    """The dashboard page. live=True: fetches data from the local server; otherwise data is embedded."""
+    """The dashboard page. live=True: a small shell that loads cached assets and data from the local server.
+    Otherwise one self-contained file with the data, styles, font and scripts inside (charts need the Plotly CDN)."""
     html = (WEB / "index.html").read_text(encoding="utf-8")
-    css = (WEB / "app.css").read_text(encoding="utf-8")
-    js = (WEB / "app.js").read_text(encoding="utf-8").replace("/*__QUANT__*/", (WEB / "quant.js").read_text(encoding="utf-8")) \
-        .replace("/*__AGENT__*/", (WEB / "agent.js").read_text(encoding="utf-8"))
-    data = "null" if payload is None else payload_json(payload).replace("</", "<\\/")
-    boot = f'<script>window.__LIVE__={str(live).lower()};</script>' \
+    font_face = "@font-face{{font-family:Archivo;font-weight:400 800;font-stretch:75% 125%;font-display:swap;src:url({}) format('woff2')}}"
+    if live:
+        font = asset_url("archivo.woff2")
+        head = (f'<link rel="preload" as="font" type="font/woff2" href="{font}" crossorigin>'
+                f'<style>{font_face.format(font)}</style><link rel="stylesheet" href="{asset_url("app.css")}">'
+                # the data request starts while the script is still loading
+                f"<script>window.__REPORT__=fetch('/api/report',{{cache:'no-store'}});window.__PLAN__=fetch('/api/plan',{{cache:'no-store'}})</script>"
+                f'<script defer src="{asset_url("app.js")}"></script>')
+        cfg = {"plotly": asset_url("plotly.min.js"), "topo": "/assets/"}
+        data, script = "null", ""
+    else:
+        b64 = base64.b64encode(asset("archivo.woff2")[0]).decode()
+        head = f'<style>{font_face.format("data:font/woff2;base64," + b64)}\n{asset("app.css")[0].decode("utf-8")}</style>'
+        cfg = {"plotly": PLOTLY_CDN, "topo": None}
+        data = "null" if payload is None else payload_json(payload).replace("</", "<\\/")
+        script = f'<script>{asset("app.js")[0].decode("utf-8")}</script>'
+    boot = f'<script>window.__LIVE__={str(live).lower()};window.__CFG__={json.dumps(cfg)};</script>' \
            f'<script type="application/json" id="report-data">{data}</script>'
-    return (html.replace("/*__CSS__*/", css).replace("<!--__BOOT__-->", boot)
-            .replace("/*__JS__*/", js))
+    for mark, part in (("<!--__HEAD__-->", head), ("<!--__BOOT__-->", boot), ("<!--__SCRIPT__-->", script)):
+        html = html.replace(mark, part, 1)
+    return html

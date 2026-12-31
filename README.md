@@ -32,6 +32,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 
 | | |
 |---|---|
+| **Overview** | Account value you can explore by day or period, the trades to do next, a holdings map and what stands out. |
 | **Real performance** | Rebuilds daily account value from your orders, deposits and dividends. Shows time-weighted and money-weighted returns against six benchmarks. |
 | **Risk** | Value at risk, expected shortfall, drawdowns, volatility, risk contribution per holding, stress tests and a scenario builder. |
 | **Factor analysis** | CAPM, Fama-French and momentum loadings with confidence intervals and return attribution. |
@@ -41,7 +42,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Strategy lab** | Investment strategies that start from economic logic and must survive six hard tests on decades of data. Shows what failed, too. |
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
 | **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
-| **Daily email** | Optional summary with the full dashboard attached as a single offline HTML file. |
+| **Daily email** | Optional summary with the full dashboard attached as a single HTML file. |
 | **Research agent** | Researches companies, funds and trade ideas in the context of what you already own. Optional, [see below](#research-agent). |
 
 | Performance | Risk |
@@ -85,13 +86,15 @@ The agent needs your own Anthropic API key, and usage is billed to you. You set 
 2. Copy `.env.example` to `.env` and fill in the key and secret.
 3. Run `python -m portfolio_dashboard serve`.
 
+To add a Saxo Bank account, see [docs/configuration.md](docs/configuration.md#saxo-bank).
+
 Your settings live in `config.toml`, created on first run. [docs/configuration.md](docs/configuration.md) covers benchmarks, rebalancing targets, the daily email and the research agent.
 
 ## Privacy and security
 
 - The server listens on `127.0.0.1` only and refuses cross-site requests. There is no telemetry.
 - Credentials stay in `.env`. Account data stays in `data/`, `output/` and `logs/`. Git ignores all of these, and `config.toml`.
-- Market data requests send the ticker symbols you hold to Yahoo Finance. The page loads its charting library and fonts from jsDelivr and Google Fonts.
+- Market data requests send the ticker symbols you hold to Yahoo Finance. The live page loads everything else from your own computer; the saved HTML snapshot gets its charting library from jsDelivr.
 - If you enable the daily email, the report goes through your mail provider. If you enable the research agent, the portfolio data it uses is sent to Anthropic.
 - These files are not encrypted. Anyone with access to your user account can read them.
 

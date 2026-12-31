@@ -4,6 +4,15 @@
 [trading212]
 environment = "live"          # "live" or "demo" (Trading 212 paper trading)
 
+# Optional second account. Put SAXO_APP_KEY and SAXO_APP_SECRET in .env, then run: python -m portfolio_dashboard saxo
+[saxo]
+environment = "sim"           # "sim" only tests the connection; "live" adds your account to the dashboard
+redirect_url = "http://localhost:8765/callback"   # exactly as registered with your Saxo app
+
+# Optional: the broker your new savings go to ("Trading 212" or "Saxo"). Shown on the Overview and Trades pages; the research agent follows it.
+[brokers]
+# new_money = "Saxo"
+
 [email]
 recipients = ["you@example.com"]
 sender = "you@example.com"    # account that sends the report (needs GMAIL_APP_PASSWORD in .env)
@@ -64,7 +73,7 @@ web_search = true                # web search and page reading
 
 # Rebalancing bands: target weight and allowed range, in % of invested holdings. Keys are Trading 212 tickers.
 # Funds you don't hold yet also need name and symbol (Yahoo). The research agent can edit this section on request;
-# every change is backed up and can be undone on Overview > Trades.
+# every change is backed up and can be undone on the Trades page.
 [rebalance]
 # "IS3Nd_EQ" = { target = 10, low = 8, high = 12 }
 

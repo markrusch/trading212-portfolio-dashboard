@@ -20,6 +20,8 @@ Add `--demo` to use the fictional account. Logs are written to `logs/run.log`.
 | Section | What it controls |
 |---|---|
 | `[trading212]` | `live` or `demo` (paper trading) environment |
+| `[saxo]` | `sim` (test the connection) or `live`, and the redirect URL |
+| `[brokers]` | `new_money`: the broker new savings go to |
 | `[analysis]` | Benchmarks, history length, risk-free rate, factor region |
 | `[analysis.candidates]` | Extra funds the optimiser may use |
 | `[rebalance]` | Target weight and allowed band per holding, by Trading 212 ticker |
@@ -36,6 +38,19 @@ A rebalancing target looks like this. A fund you don't hold yet also needs `name
 "IS3Nd_EQ" = { target = 10, low = 8, high = 12 }
 "EUNAd_EQ" = { target = 5, low = 3, high = 7, name = "iShares Core Global Aggregate Bond EUR Hedged (Acc)", symbol = "EUNA.DE" }
 ```
+
+## Saxo Bank
+
+Optional. Saxo holdings and cash are added to the dashboard next to Trading 212, and the same listing at both brokers counts as one holding. The connection is read-only.
+
+1. On [developer.saxo](https://www.developer.saxo) open **Apps** and create a simulation app: grant type **Code**, redirect URL `http://localhost:8765/callback`, **trading off**.
+2. Put its key and secret in `.env` as `SAXO_APP_KEY` and `SAXO_APP_SECRET`, and run `python -m portfolio_dashboard saxo` (on Windows you can double-click `scripts\connect-saxo.bat`, which also asks for the keys). This tests the connection with play money, which is never added to the dashboard.
+3. Under **Live Apps**, link your funded Saxo account and request a live app with the same settings.
+4. Replace the key and secret in `.env`, set `environment = "live"` under `[saxo]` in `config.toml`, and run the command again.
+
+Saxo has no permanent key, so you sign in on Saxo's own page. The dashboard renews the sign-in for as long as it runs. After it has been closed for about an hour, the banner offers **Sign in to Saxo**. Until then it shows the last known positions at current prices, also in the daily email.
+
+If a Saxo holding is matched to the wrong market symbol, correct it under `[symbols]`, for example `"IWDA:xams" = "IWDA.AS"`.
 
 ## Daily email
 

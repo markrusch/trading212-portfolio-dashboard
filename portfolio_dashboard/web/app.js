@@ -1,5 +1,14 @@
 'use strict';
 (function () {
+  // The same script runs in a background thread for the Quant maths (see viz.js). There is no page there, so the
+  // page objects become a stand-in that accepts everything and does nothing.
+  const IN_WORKER = typeof document === 'undefined';
+  if (IN_WORKER) {
+    const nul = new Proxy(function () {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => '' : k === Symbol.iterator ? function* () {} : k === 'length' ? 0 : k === 'then' ? undefined : nul), set: () => true, apply: () => nul, construct: () => nul, has: () => true });
+    Object.assign(self, { window: self, document: nul, matchMedia: () => ({ matches: false }), getComputedStyle: () => ({ getPropertyValue: () => '#888888' }) });
+  }
+  const SCRIPT_URL = IN_WORKER ? '' : (document.currentScript || {}).src || '';
+  const SCRIPT_TEXT = IN_WORKER || SCRIPT_URL ? '' : (document.currentScript || {}).textContent || '';
   // ------------------------------------------------------------------ utilities
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -13,13 +22,13 @@
   let D = null;
   let CCY = 'EUR';
   const S = {
-    tab: 'overview', bench: null, ovTab: store.get('ovTab', 'summary'),
+    tab: 'overview', bench: null, heroMode: store.get('heroMode', 'value'), mapBy: store.get('mapBy', 'day_ret'),
     ovRange: store.get('ovRange', '1Y'), ovView: store.get('ovView', 'value'), savRange: store.get('savRange', '1Y'),
     savFirst: store.get('savFirst', false), // include the first month (initial deposit) in savings analytics
     sBucket: 'all', sSearch: '', sLimit: 60, labWin: '3Y', lab: null, range: store.get('range', '1Y'), perfMode: store.get('perfMode', 'account'),
     riskMode: store.get('riskMode', 'holdings'), riskWin: store.get('riskWin', '1Y'), conf: store.get('conf', 0.95),
     horizon: store.get('horizon', 1), model: 'FF5 + Momentum', mapMetric: 'weight',
-    hSearch: '', hView: 'overview', hSort: { key: 'value', dir: -1 }, tSearch: '', tSide: 'all', tLimit: 60,
+    hSearch: '', hBroker: 'all', hView: 'overview', hSort: { key: 'value', dir: -1 }, tSearch: '', tSide: 'all', tLimit: 60,
     qView: store.get('qView', 'plan'), qWin: store.get('qWin', '3Y'), qUni: store.get('qUni', 'idx'), qRet: store.get('qRet', 'factor'),
     qCov: store.get('qCov', 'lw'), qCap: store.get('qCap', 0.35), qErp: store.get('qErp', null), qPick: store.get('qPick', 'maxsharpe'),
     mcPort: 'current', mcYears: store.get('mcYears', 20), mcMonthly: store.get('mcMonthly', null), mcGoal: store.get('mcGoal', null),
@@ -31,26 +40,27 @@
   };
 
   const sign = (x, s) => (x < 0 ? '−' : (s && x > 0 ? '+' : ''));
+  const signed = (x, s, txt) => (/[1-9]/.test(txt) ? sign(x, s) + txt : txt); // what rounds to zero shows as plain zero
+  const NF = new Map();
+  const nf = (key, loc, opt) => { let f = NF.get(key); if (!f) NF.set(key, f = new Intl.NumberFormat(loc, opt)); return f; };
+  const DF = { date: new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }), month: new Intl.DateTimeFormat('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' }), monthLong: new Intl.DateTimeFormat('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }) };
   const F = {
-    money(x, d = 0, s = false) {
-      if (!ok(x)) return '–';
-      const v = new Intl.NumberFormat('en-IE', { style: 'currency', currency: CCY, minimumFractionDigits: d, maximumFractionDigits: d }).format(Math.abs(x));
-      return sign(x, s) + v;
-    },
-    pct(x, d = 1, s = false) { return ok(x) ? sign(x, s) + Math.abs(x * 100).toFixed(d) + '%' : '–'; },
+    money(x, d = 0, s = false) { return ok(x) ? signed(x, s, nf('m' + CCY + d, 'en-IE', { style: 'currency', currency: CCY, minimumFractionDigits: d, maximumFractionDigits: d }).format(Math.abs(x))) : '–'; },
+    pct(x, d = 1, s = false) { return ok(x) ? signed(x, s, Math.abs(x * 100).toFixed(d) + '%') : '–'; },
     pctT(x) { return F.pct(x, ok(x) && Math.abs(x * 100 - Math.round(x * 100)) > 1e-6 ? 1 : 0); }, // targets and band edges: 4%, 3.5%
-    num(x, d = 2, s = false) { return ok(x) ? sign(x, s) + Math.abs(x).toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }) : '–'; },
-    qty(x) { return ok(x) ? x.toLocaleString('en-GB', { maximumFractionDigits: x % 1 ? 4 : 0 }) : '–'; },
-    date(s) { if (!s) return '–'; const d = new Date(String(s).slice(0, 10) + 'T00:00:00Z'); return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' }); },
-    month(s) { const d = new Date(s + '-01T00:00:00Z'); return d.toLocaleDateString('en-GB', { month: 'short', year: '2-digit', timeZone: 'UTC' }); },
-    monthLong(s) { const d = new Date(s + '-01T00:00:00Z'); return d.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' }); },
+    num(x, d = 2, s = false) { return ok(x) ? signed(x, s, nf('n' + d, 'en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }).format(Math.abs(x))) : '–'; },
+    qty(x) { return ok(x) ? nf(x % 1 ? 'q4' : 'q0', 'en-GB', { maximumFractionDigits: x % 1 ? 4 : 0 }).format(x) : '–'; },
+    date(s) { return s ? DF.date.format(new Date(String(s).slice(0, 10) + 'T00:00:00Z')) : '–'; },
+    month(s) { return DF.month.format(new Date(s + '-01T00:00:00Z')); },
+    monthLong(s) { return DF.monthLong.format(new Date(s + '-01T00:00:00Z')); },
     ago(iso) {
       const m = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
       if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
       const h = Math.round(m / 60); return h < 24 ? h + ' h ago' : Math.round(h / 24) + ' d ago';
     },
   };
-  const tone = x => (ok(x) && x !== 0 ? (x > 0 ? 'pos' : 'neg') : '');
+  const tone = (x, eps = 5e-5) => (ok(x) && Math.abs(x) >= eps ? (x > 0 ? 'pos' : 'neg') : '');
+  const toneM = x => tone(x, 0.5); // euros shown without cents
 
   // ------------------------------------------------------------------ maths
   const TD = 252;
@@ -168,17 +178,19 @@
 
   // ------------------------------------------------------------------ charts
   const cssv = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
-  const FONT_UI = '"IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif';
+  const FONT_UI = 'Archivo, system-ui, -apple-system, "Segoe UI", sans-serif';
   const REDUCED = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let themeMemo = null;
+  const themeReset = () => { themeMemo = null; };
   function T() {
-    return {
+    return themeMemo || (themeMemo = {
       ink: cssv('--ink'), ink2: cssv('--ink2'), mut: cssv('--mut'), grid: cssv('--grid'), axis: cssv('--axis'), card: cssv('--card'),
       card2: cssv('--card2'), line: cssv('--line'), pos: cssv('--pos'), neg: cssv('--neg'),
       brand: cssv('--brand'), gold: cssv('--gold'), heroA: cssv('--hero-a'), heroB: cssv('--hero-b'),
       s: ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'].map(cssv),
       divNeg: cssv('--div-neg'), divMid: cssv('--div-mid'), divPos: cssv('--div-pos'),
       seq: ['--seq1', '--seq2', '--seq3', '--seq4', '--seq5'].map(cssv),
-    };
+    });
   }
   const rgba = (hex, a) => { const h = hex.replace('#', ''); const n = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16); return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`; };
   const divScale = t => [[0, t.divNeg], [0.5, t.divMid], [1, t.divPos]];
@@ -204,11 +216,36 @@
     }
     return base;
   }
+  let plotlyLoad = null;
+  function loadPlotly() {
+    if (window.Plotly) return Promise.resolve();
+    return plotlyLoad || (plotlyLoad = new Promise((res, rej) => { const el = document.createElement('script'); el.src = window.__CFG__.plotly; el.onload = res; el.onerror = () => { plotlyLoad = null; el.remove(); rej(new Error('chart library')); }; document.head.appendChild(el); }));
+  }
+  // plot() only notes what to draw. Charts on screen are drawn before the next paint, the rest when you scroll near them.
+  const jobs = new Set(); let flushing = 0; let together = false;
+  const near = IN_WORKER || !window.IntersectionObserver ? null : new IntersectionObserver(es => { es.forEach(e => { if (e.isIntersecting) { near.unobserve(e.target); jobs.add(e.target); } }); if (jobs.size) queueFlush(); }, { rootMargin: '500px 0px' });
   function plot(id, traces, lay, cfg = {}) {
-    const el = typeof id === 'string' ? document.getElementById(id) : id;
-    if (!el || !window.Plotly) return;
-    Plotly.react(el, traces, lay, { displayModeBar: false, responsive: true, scrollZoom: false, ...cfg });
-    zoomControls(el);
+    if (IN_WORKER) return;
+    const el = typeof id === 'string' ? document.getElementById(id) : id; if (!el) return;
+    el._job = [traces, lay, cfg];
+    if (!el.on) { el._evq = []; el.on = (n, f) => { el._evq.push([n, f]); }; } // handlers set before the chart exists
+    jobs.add(el); queueFlush();
+  }
+  function queueFlush() { if (!flushing) flushing = requestAnimationFrame(flushPlots); }
+  function drawNow(el) {
+    const job = el._job; if (!job || !el.isConnected) return; el._job = null; const q = el._evq; el._evq = null;
+    Plotly.react(el, job[0], job[1], { displayModeBar: false, responsive: true, scrollZoom: false, ...(window.__CFG__.topo ? { topojsonURL: window.__CFG__.topo } : {}), ...job[2] });
+    if (q) q.forEach(([n, f]) => el.on(n, f));
+    el.classList.add('drawn'); zoomControls(el);
+  }
+  function flushPlots() {
+    flushing = 0; const all = [...jobs]; jobs.clear(); if (!all.length) return;
+    const now = []; all.forEach(el => { if (!el.isConnected || !el._job) return; const r = el.getBoundingClientRect(); if (!near || (r.width && r.bottom > -80 && r.top < innerHeight + 80)) now.push(el); else near.observe(el); });
+    if (!now.length) return;
+    if (!window.Plotly) { loadPlotly().then(() => { now.forEach(el => jobs.add(el)); queueFlush(); }, () => now.forEach(el => { el.innerHTML = '<p class="mut">The chart library could not be loaded.</p>'; })); return; }
+    // after a setting change everything on screen updates in one go; on a new page one chart per frame keeps it responsive
+    const take = together ? now : now.slice(0, 1); take.forEach(el => { try { drawNow(el); } catch (e) { console.error(e); } });
+    now.slice(take.length).forEach(el => jobs.add(el)); if (jobs.size) queueFlush(); else together = false;
   }
   // Dragging over a chart zooms in. Show how to get back, and give the map buttons instead of hijacking the scroll wheel.
   function zoomControls(el) {
@@ -241,7 +278,7 @@
       drawZoom(el, geo);
     };
   }
-  function purge(root) { if (window.Plotly) $$('.js-plotly-plot', root).forEach(el => Plotly.purge(el)); }
+  function purge(root) { $$('.chart, .ag-plot', root).forEach(el => { el._job = null; jobs.delete(el); if (near) near.unobserve(el); }); if (window.Plotly) $$('.js-plotly-plot', root).forEach(el => Plotly.purge(el)); }
 
   function spark(values, w = 90, h = 26) {
     const v = (values || []).filter(ok); if (v.length < 2) return '';
@@ -254,14 +291,25 @@
   // ------------------------------------------------------------------ small HTML builders
   const card = (title, body, sub = '', extra = '') => `<div class="card ${extra}">${title || sub ? `<div class="card-h"><div class="card-t">${title}</div>${sub ? `<div class="card-s">${sub}</div>` : ''}</div>` : ''}${body}</div>`;
   const kpi = (label, value, subtext = '', cls = '', extraCls = '', sparkHtml = '') => `<div class="kpi ${extraCls}"><div class="tl"><span>${label}</span></div><div class="tv ${cls}">${value}</div><div class="ts">${subtext}</div>${sparkHtml ? `<div class="spark">${sparkHtml}</div>` : ''}</div>`;
-  const seg = (name, options, current) => `<div class="seg" data-seg="${name}">${options.map(([v, l]) => `<button data-v="${esc(v)}" class="${String(v) === String(current) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const seg = (name, options, current) => `<div class="seg" role="group" data-seg="${name}">${options.map(([v, l]) => `<button data-v="${esc(v)}" aria-pressed="${String(v) === String(current)}" class="${String(v) === String(current) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const chart = (id, h) => `<div class="chart" id="${id}" style="height:${h}px"></div>`;
   function bindSegs(root, handlers) {
     $$('[data-seg]', root).forEach(el => el.addEventListener('click', e => {
       const b = e.target.closest('button'); if (!b) return;
       const name = el.dataset.seg; const v = b.dataset.v;
+      $$('button', el).forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); slideThumb(el);
       if (handlers[name]) handlers[name](isNaN(+v) ? v : +v);
     }));
+  }
+  // the marker behind the chosen option slides from where it was, also when the page is drawn again
+  const thumbAt = {};
+  function slideThumb(el) {
+    const on = el.querySelector('button.on'); let i = el.querySelector('i.thumb'); if (!on) { if (i) i.remove(); return; }
+    const to = { x: on.offsetLeft, y: on.offsetTop, w: on.offsetWidth, h: on.offsetHeight }; if (!to.w) return;
+    if (!i) { i = document.createElement('i'); i.className = 'thumb'; el.prepend(i); el.classList.add('th'); }
+    const from = thumbAt[el.dataset.seg]; thumbAt[el.dataset.seg] = to;
+    Object.assign(i.style, { width: to.w + 'px', height: to.h + 'px', transform: `translate(${to.x}px, ${to.y}px)` });
+    if (from && !REDUCED && (from.x !== to.x || from.w !== to.w || from.y !== to.y)) i.animate([{ transform: `translate(${from.x}px, ${from.y}px)`, width: from.w + 'px' }, { transform: `translate(${to.x}px, ${to.y}px)`, width: to.w + 'px' }], { duration: 260, easing: 'cubic-bezier(.2,.8,.2,1)' });
   }
   function miniBars(entries, max, fmt = x => F.pct(x)) {
     const m = max || Math.max(...entries.map(e => e[1]), 1e-9);
@@ -271,144 +319,8 @@
   const holdingBySym = sym => D.holdings.find(h => h.symbol === sym);
   const shortOf = sym => (holdingBySym(sym) || {}).short || sym;
 
-  // ------------------------------------------------------------------ OVERVIEW
-  function ovTabs() {
-    const pm = planModel(); const n = pm ? pm.now.items.filter(x => x.status === 'todo' || x.status === 'overdue').length : 0;
-    return `<div class="controls ov-tabs">${seg('ovTab', [['summary', 'Summary'], ['trades', `Trades${n ? ` <span class="count">${n}</span>` : ''}`]], S.ovTab)}${pm && n ? `<span class="card-s">${n} trade${n > 1 ? 's' : ''} to do for ${esc(F.monthLong(pm.now.month))}</span>` : ''}</div>`;
-  }
-  const bindOvTabs = el => bindSegs(el, { ovTab: v => { S.ovTab = v; store.set('ovTab', v); render(); } });
-  function renderOverview(el) {
-    if (S.ovTab === 'trades') return renderTrades(el);
-    const a = D.account; const t = T();
-    const hist = D.account_history;
-    const sparkVals = hist ? hist.value.slice(-90) : D.snapshots.map(s => s.total_value);
-    const cashShare = a.cash / a.total_value;
-    const sinceStart = a.twr;
-    const inc = a.income_12m || {};
-    const k = [
-      kpi('Latest session', F.money(a.day_pl, 0, true), F.pct(a.day_ret, 2, true) + ' on holdings', tone(a.day_pl)),
-      kpi('Total return (time-weighted)', ok(sinceStart) ? F.pct(sinceStart, 1, true) : F.money(a.total_value - (a.net_deposits || 0), 0, true),
-        ok(a.xirr) ? `Since ${F.date(a.history_start)} · ${F.pct(a.xirr, 1)} p.a. money-weighted` : 'Value minus net money in', tone(sinceStart ?? 1)),
-      kpi('Unrealised P/L', F.money(a.unrealized_pl, 0, true), F.pct(a.cost ? a.unrealized_pl / a.cost : NaN, 1, true) + ' on cost · realised ' + F.money(a.realized_pl, 0, true), tone(a.unrealized_pl)),
-      kpi('Cash', F.pct(cashShare, 0), `${F.money(a.cash)} uninvested`, ''),
-      kpi('Income, 12 months', F.money((inc.interest || 0) + (inc.dividends || 0)), `Interest ${F.money(inc.interest)} · Dividends ${F.money(inc.dividends)}`, ''),
-    ].join('');
-
-    const sl = slice('holdings', '1Y'); const m1 = metrics(sl.r, sl.b, 0.95, 1);
-    const rm = riskModel('3Y');
-    const risk = m1 ? [
-      kpi('Volatility (1Y)', F.pct(m1.vol), `${benchName()} ${F.pct(m1.volB)}`, '', 'sm'),
-      kpi('1-day VaR 95%', F.money(m1.varH * a.invested), F.pct(m1.varH, 2) + ' of invested', '', 'sm'),
-      kpi('Beta', F.num(m1.beta), `vs ${benchName()}`, '', 'sm'),
-      kpi('Max drawdown (1Y)', F.pct(m1.mdd), `Now ${F.pct(m1.curDD)} from peak`, '', 'sm'),
-      kpi('Sharpe (1Y)', F.num(m1.sharpe), `Sortino ${F.num(m1.sortino)}`, '', 'sm'),
-      kpi('Diversification', rm ? F.num(rm.divRatio) + '×' : '–', `Effective positions ${F.num(effectiveN(), 1)}`, '', 'sm'),
-    ].join('') : '';
-
-    const movers = [...D.holdings].filter(h => ok(h.day_ret)).sort((x, y) => y.day_ret - x.day_ret);
-    const mv = movers.length > 8 ? [...movers.slice(0, 4), ...movers.slice(-4)] : movers;
-    const mvMax = Math.max(1e-9, ...mv.map(h => Math.abs(h.day_ret)));
-    const moversHtml = `<div class="movers">${mv.map(h => `<div class="mover" data-sym="${esc(h.symbol)}" tabindex="0" role="button" aria-label="Open ${esc(h.short)}"><div style="min-width:0"><div class="nm">${esc(h.short)}</div><div class="tk">${esc(h.ticker)} · ${F.pct(h.weight)} of holdings</div><div class="mv-bar" style="width:${(Math.abs(h.day_ret) / mvMax * 100).toFixed(1)}%;background:${h.day_ret >= 0 ? t.pos : t.neg}"></div></div><div class="num ${tone(h.day_ret)}">${F.pct(h.day_ret, 2, true)}</div><div class="num ${tone(h.day_pl)}" style="min-width:64px;text-align:right">${F.money(h.day_pl, 0, true)}</div></div>`).join('')}</div>`;
-
-    const topC = D.country.filter(c => c.country !== 'Other').slice(0, 6).map(c => [c.country, c.weight]);
-    const topS = Object.entries(D.sector).slice(0, 6);
-
-    el.innerHTML = `${ovTabs()}
-      <section class="hero-panel" aria-label="Account value over time">
-        <div class="hero-top">
-          <div>
-            <div class="hero-lbl"><span class="dot" aria-hidden="true"></span>Account value</div>
-            <div class="hero-num" id="hero-num" aria-live="off">${F.money(a.total_value)}</div>
-            <div class="hero-meta"><span class="chip" id="hero-gain"></span><span class="chip" id="hero-chg"></span><span class="hero-date" id="hero-date"></span></div>
-          </div>
-          <div class="hero-side">${seg('ovRange', [['3M', '3M'], ['6M', '6M'], ['YTD', 'YTD'], ['1Y', '1Y'], ['MAX', 'All']], S.ovRange)}
-            <div class="hero-hint">Move across the chart to rewind.<br>The dotted line is what you deposited.</div></div>
-        </div>
-        <div class="hero-chart" id="hero-wrap">${chart('ov-hero', 230)}<div class="scrub" id="scrub" aria-hidden="true"><i></i></div></div>
-      </section>
-      <div class="kpis">${k}</div>
-      <div class="gap"></div>
-      <div class="grid g-main">
-        ${card(S.ovView === 'pnl' ? 'Profit & loss' : 'Holdings, cash and deposits', `<div class="controls" style="margin:0 0 6px">${hist ? seg('ovView', [['value', 'Value'], ['pnl', 'Profit & loss']], S.ovView) : ''}</div><div class="legend" style="margin-bottom:4px">${S.ovView === 'pnl'
-          ? `<span><i style="background:${t.ink};height:3px"></i>Total gain</span><span><i style="background:${t.s[1]};height:3px"></i>Trading P/L</span><span><i style="background:${t.s[2]};height:3px"></i>Interest & dividends</span><span><i style="background:${t.mut};height:2px"></i>Other (fees, FX)</span>`
-          : `<span><i style="background:${t.s[0]}"></i>Holdings</span><span><i style="background:${t.s[2]}"></i>Cash</span><span title="Deposits − withdrawals − card spending + refunds and cashback ± CFD transfers"><i style="background:${t.ink2};height:2px"></i>Net money in</span><span><i style="background:${t.s[1]};height:3px"></i>Trading P/L</span>`}<span style="color:${t.s[6]}">▲▼</span><span style="margin-left:-10px">CFD account in / out</span></div>${chart('ov-value', 300)}`, hist ? 'Rebuilt from your Trading 212 history' : 'Daily snapshots')}
-        ${card('Insights', `<ul class="insights">${insights().map(i => `<li><span class="badge ${i[0]}">${{ info: 'i', warn: '!', good: '✓', crit: '!' }[i[0]]}</span><span>${i[1]}</span></li>`).join('')}</ul>`)}
-      </div>
-      <div class="gap"></div>
-      <div class="grid g-main">
-        ${card('Holdings map', chart('ov-tree', 440), 'Tile size is value, colour is the latest session. Click a tile to open it.')}
-        ${card('Biggest moves, latest session', moversHtml)}
-      </div>
-      <h2 class="sec">Risk at a glance <span class="card-s" style="font-weight:400">current holdings, last 12 months</span></h2>
-      <div class="kpis">${risk}</div>
-      <div class="gap"></div>
-      <div class="grid g2">
-        ${card('Top countries (look-through)', miniBars(topC), '', '')}
-        ${card('Top sectors (look-through)', miniBars(topS), '', '')}
-      </div>`;
-
-    renderHero();
-    // account value chart
-    if (hist) {
-      const st = rangeStart(hist.dates[hist.dates.length - 1], S.ovRange);
-      const i0 = Math.max(0, hist.dates.findIndex(d => d > st));
-      const x = hist.dates.slice(i0);
-      const sl = k => (hist[k] || []).slice(i0);
-      // CFD account transfers as markers, placed on the line they move (net deposits / total gain)
-      const cfd = (D.savings?.cfd || []).filter(c => c.date > st);
-      const at = (k, d) => { const i = hist.dates.indexOf(d); return i >= 0 ? hist[k][i] : null; };
-      const cfdTrace = (k, dir) => {
-        const p = cfd.filter(c => (dir > 0 ? c.amount > 0 : c.amount < 0));
-        return p.length ? [{ x: p.map(c => c.date), y: p.map(c => at(k, c.date)), mode: 'markers', name: dir > 0 ? 'From CFD account' : 'To CFD account',
-          marker: { symbol: dir > 0 ? 'triangle-up' : 'triangle-down', size: 11, color: t.s[6], line: { color: t.card, width: 1.5 } },
-          customdata: p.map(c => F.money(Math.abs(c.amount))), hovertemplate: `${dir > 0 ? 'From' : 'To'} CFD account %{customdata}<extra></extra>` }] : [];
-      };
-      if (S.ovView === 'pnl') {
-        // the account history starts with a small unexplained balance (pre-API activity); start everything at zero
-        const off = hist.total_gain[0] - hist.trading_pnl[0] - hist.income[0];
-        const tg = sl('total_gain').map(v => v - off);
-        const other = x.map((_, i) => tg[i] - sl('trading_pnl')[i] - sl('income')[i]);
-        plot('ov-value', [
-          { x, y: tg, name: 'Total gain', line: { color: t.ink, width: 2.5 }, hovertemplate: '%{y:,.0f}<extra>Total gain</extra>' },
-          { x, y: sl('trading_pnl'), name: 'Trading P/L', line: { color: t.s[1], width: 2 }, hovertemplate: '%{y:,.0f}<extra>Trading P/L</extra>' },
-          { x, y: sl('income'), name: 'Interest & dividends', line: { color: t.s[2], width: 2 }, hovertemplate: '%{y:,.0f}<extra>Interest & dividends</extra>' },
-          { x, y: other, name: 'Other', line: { color: t.mut, width: 1.2, dash: 'dot' }, hovertemplate: '%{y:,.0f}<extra>Other (fees, FX)</extra>' },
-          ...cfdTrace('total_gain', 1).map(tr => ({ ...tr, y: tr.y.map(v => v - off) })), ...cfdTrace('total_gain', -1).map(tr => ({ ...tr, y: tr.y.map(v => v - off) })),
-        ], layout({ hovermode: 'x unified', yaxis: { tickprefix: '€', tickformat: ',.0f', zeroline: true, zerolinecolor: t.axis } }));
-      } else {
-        plot('ov-value', [
-          { x, y: sl('invested'), name: 'Holdings', stackgroup: 'v', line: { width: 0, color: t.s[0] }, fillcolor: rgba(t.s[0], 0.75), hovertemplate: '%{y:,.0f}<extra>Holdings</extra>' },
-          { x, y: sl('cash'), name: 'Cash', stackgroup: 'v', line: { width: 0, color: t.s[2] }, fillcolor: rgba(t.s[2], 0.55), hovertemplate: '%{y:,.0f}<extra>Cash</extra>' },
-          { x, y: sl('net_deposits'), name: 'Net money in', mode: 'lines', line: { color: t.ink2, width: 1.5, dash: 'dot' }, hovertemplate: '%{y:,.0f}<extra>Net money in</extra>' },
-          { x, y: sl('trading_pnl'), name: 'Trading P/L', mode: 'lines', line: { color: t.s[1], width: 2 }, hovertemplate: '%{y:,.0f}<extra>Trading P/L</extra>' },
-          ...cfdTrace('net_deposits', 1), ...cfdTrace('net_deposits', -1),
-        ], layout({ hovermode: 'x unified', yaxis: { tickprefix: '€', tickformat: ',.0f' } }));
-      }
-    } else {
-      plot('ov-value', [{ x: D.snapshots.map(s => s.date), y: D.snapshots.map(s => s.total_value), mode: 'lines+markers', line: { color: t.s[0], width: 2 }, marker: { size: 8 } }], layout({ yaxis: { tickprefix: '€', tickformat: ',.0f' } }));
-    }
-    // treemap
-    const hs = D.holdings;
-    const mx = Math.max(0.01, ...hs.map(h => Math.abs(h.day_ret || 0)));
-    plot('ov-tree', [{
-      type: 'treemap', labels: hs.map(h => h.short), parents: hs.map(() => ''), values: hs.map(h => h.value), ids: hs.map(h => h.symbol || h.ticker),
-      marker: { colors: hs.map(h => h.day_ret || 0), colorscale: divScale(t), cmin: -mx, cmax: mx, cmid: 0, line: { color: t.card, width: 2 }, pad: { t: 0, l: 0, r: 0, b: 0 } },
-      customdata: hs.map(h => [F.pct(h.day_ret, 2, true), F.money(h.value), F.pct(h.weight)]),
-      texttemplate: '<b>%{label}</b><br>%{customdata[0]}', hovertemplate: '<b>%{label}</b><br>%{customdata[1]} · %{customdata[2]}<br>Session %{customdata[0]}<extra></extra>',
-      textfont: { size: 12 }, tiling: { pad: 2 }, branchvalues: 'total', pathbar: { visible: false }, root: { color: 'rgba(0,0,0,0)' },
-    }], layout({ margin: { l: 0, r: 0, t: 0, b: 0 } }));
-    const tree = document.getElementById('ov-tree');
-    // a tile opens the holding; returning false stops Plotly from also zooming into it, which left no way back
-    if (tree.on) { tree.removeAllListeners('plotly_treemapclick'); tree.on('plotly_treemapclick', ev => { const p = ev.points && ev.points[0]; if (p) openHolding(p.id); return false; }); }
-    $$('.mover', el).forEach(m => {
-      m.addEventListener('click', () => openHolding(m.dataset.sym));
-      m.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openHolding(m.dataset.sym); } });
-    });
-    bindSegs(el, { ovRange: v => { S.ovRange = v; store.set('ovRange', v); render(); }, ovView: v => { S.ovView = v; store.set('ovView', v); render(); } });
-    bindOvTabs(el);
-    $$('[data-ovtrades]', el).forEach(a => a.addEventListener('click', e => { e.preventDefault(); S.ovTab = 'trades'; store.set('ovTab', 'trades'); render(); window.scrollTo(0, 0); }));
-  }
-  // ------------------------------------------------------------------ OVERVIEW > TRADES: your trade plan, month by month
+/*__VIZ__*/
+  // ------------------------------------------------------------------ TRADES: your trade plan, month by month
   // The plan lives in data/trade_plan.json (written by you or the research agent); targets in config.toml [rebalance].
   const addMonth = (m, k) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7); };
   const monthEnd = m => new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).toISOString().slice(0, 10);
@@ -495,8 +407,8 @@
   function renderTrades(el) {
     const pm = planModel(); const changes = D.changes || [];
     if (!pm) {
-      el.innerHTML = `${ovTabs()}${card('No trade plan yet', `<p class="mut">The trade plan shows this month's orders and the monthly buys after it, projected month by month. Ask the research agent, e.g. <i>“Make this my trade plan on the dashboard”</i>, or write <code>data/trade_plan.json</code>.</p>`)}${rebalanceCard()}${changesCard(changes)}`;
-      bindOvTabs(el); bindChanges(el); return;
+      el.innerHTML = `${card('No trade plan yet', `<p class="mut">The trade plan shows this month's orders and the monthly buys after it, projected month by month. Ask the research agent, e.g. <i>“Make this my trade plan on the dashboard”</i>, or write <code>data/trade_plan.json</code>.</p>`)}${rebalanceCard()}${changesCard(changes)}`;
+      bindChanges(el); return;
     }
     const { P, now, rows, cols, tracks, cp } = pm;
     const pill = x => ({ buy: '<span class="pill buy">Buy</span>', sell: '<span class="pill sell">Sell</span>', cash: '<span class="pill">Keep in cash</span>' }[x.action] || '');
@@ -510,10 +422,11 @@
     const isNow = pm.start === pm.cur;
     const items = now.items;
     const buyT = sum(items.filter(x => x.action === 'buy').map(x => x.amount)), sellT = sum(items.filter(x => x.action === 'sell').map(x => x.amount));
+    const heldName = x => { const h = D.holdings.find(q => q.ticker === x.ticker); return h ? fullName(h) : x.name; };
     const open = items.filter(x => x.status === 'todo' || x.status === 'overdue' || x.status === 'part');
     const nowRows = items.map(x => `<tr>
         <td class="l">${pill(x)}</td>
-        <td class="l"><div class="nm">${esc(x.name)}</div><div class="tk">${x.ticker ? esc(x.ticker) : ''}${x.symbol ? ' · ' + esc(x.symbol) : ''}${x.kind ? ' · ' + kindTxt(x) : ''}</div></td>
+        <td class="l"><div class="nm">${esc(heldName(x))}</div><div class="tk">${x.ticker ? esc(x.ticker) : ''}${x.symbol ? ' · ' + esc(x.symbol) : ''}${x.kind ? ' · ' + kindTxt(x) : ''}</div></td>
         <td><b>${x.amount || x.action !== 'cash' ? F.money(x.amount) : 'rest'}</b>${x.use_rule_amount ? '<div class="tk">to target, live</div>' : ''}</td>
         <td>${ok(x.price) && x.amount && x.action !== 'cash' ? '≈ ' + F.num(x.amount / x.price, x.price > 50 ? 2 : 1) : '–'}</td>
         <td>${x.ticker ? `${F.pct(x.w0, 1)} → <b>${F.pct(x.w1, 1)}</b>` : '–'}</td>
@@ -523,9 +436,9 @@
       ? `Your ${cp.months}-month cash buffer (${F.money(cp.buffer)}) is <b>${F.money(-cp.spare)} short</b>, so sale proceeds and leftover savings fill it first.`
       : `Cash buffer covered: ${F.money(cp.buffer)} stays in cash, ${F.money(cp.investable)} above it is investable.`;
     const nowCard = card(`${isNow ? 'This month' : 'Up next'} · ${esc(F.monthLong(now.month))}`,
-      `<div class="tbl-wrap"><table><thead><tr><th class="l">Action</th><th class="l">Instrument</th><th>Amount</th><th>Shares</th><th>Weight now → after</th><th class="l">Why</th><th class="l">Status</th></tr></thead><tbody>${nowRows || '<tr><td class="l mut" colspan="7">Nothing planned this month.</td></tr>'}</tbody>
+      `<div class="tbl-wrap"><table class="orders"><thead><tr><th class="l">Action</th><th class="l">Instrument</th><th>Amount</th><th>Shares</th><th>Weight now → after</th><th class="l">Why</th><th class="l">Status</th></tr></thead><tbody>${nowRows || '<tr><td class="l mut" colspan="7">Nothing planned this month.</td></tr>'}</tbody>
         <tfoot><tr class="tfoot"><td class="l" colspan="2">Buys ${F.money(buyT)} · sells ${F.money(sellT)}</td><td colspan="5" class="l mut">Net from savings and cash: ${F.money(buyT - sellT)} · expected savings this month ≈ ${F.money(now.saving)}</td></tr></tfoot></table></div>
-       <p class="note">${bufTxt} ${P.rest_of_savings ? 'Rest of your savings: ' + esc(P.rest_of_savings) + '. ' : ''}<a href="#quant" id="tr-nt">Next trades</a> sizes the equity part. Weights are a share of invested money; “to target, live” amounts follow your band rule in config.toml. A trade is ticked off when Trading 212 shows the fill${isNow ? '' : ` (counting from ${F.date(String(P.updated).slice(0, 10))})`}.</p>`,
+       <p class="note">${bufTxt} ${P.rest_of_savings ? 'Rest of your savings: ' + esc(P.rest_of_savings) + '. ' : ''}<a href="#quant" id="tr-nt">Next trades</a> sizes the equity part. Weights are a share of invested money; “to target, live” amounts follow your band rule in config.toml. ${D.meta.new_money ? `New savings go to <b>${esc(D.meta.new_money)}</b>, so place buys there unless a sale at another broker pays for them. ` : ''}A trade is ticked off when it appears in your broker's order history${isNow ? '' : ` (counting from ${F.date(String(P.updated).slice(0, 10))})`}.</p>`,
       open.length ? `${open.length} to do` : items.length ? 'All done' : '');
 
     // upcoming months
@@ -552,10 +465,22 @@
       'Planned trades per month and the weights they lead to');
 
     const sumCard = card(esc(P.title || 'Trade plan'), `${P.summary ? `<p style="margin-top:0">${esc(P.summary)}</p>` : ''}${(P.watch || []).length ? `<div class="card-s" style="margin:8px 0 4px">What to watch</div><ul class="insights">${P.watch.map(w => `<li><span class="badge info">i</span><span>${esc(w)}</span></li>`).join('')}</ul>` : ''}
-      <p class="note">${P.source === 'agent' ? 'Set by the research agent' : 'Set'} ${F.date(String(P.updated).slice(0, 10))}. ${LIVE ? 'Ask the agent to change it (Agent tab), or undo below.' : ''}</p>`);
+      <p class="note">${P.source === 'agent' ? 'Set by the research agent' : 'Set'} ${F.date(String(P.updated).slice(0, 10))}. ${LIVE ? 'Ask the agent to change it (Agent tab), or undo it in the list of changes.' : ''}</p>`);
 
-    el.innerHTML = `${ovTabs()}${nowCard}<div class="gap"></div>${monthsCard}<div class="gap"></div><div class="grid g-main">${sumCard}${changesCard(changes)}</div><div class="gap"></div>${rebalanceCard()}`;
-    bindOvTabs(el); bindChanges(el);
+    el.innerHTML = `${nowCard}<div class="gap"></div>${monthsCard}<div class="gap"></div><div class="grid g-main">${sumCard}${changesCard(changes)}</div><div class="gap"></div>${rebalanceCard()}`;
+    bindChanges(el);
+  }
+
+  // labels for a bubble chart: biggest bubbles first, leaving out any label that would sit on top of another
+  function spread(x, y, label, size, w = 480, h = 420) {
+    const rng = a => { const lo = Math.min(...a), hi = Math.max(...a); return v => (v - lo) / (hi - lo || 1); };
+    const fx = rng(x), fy = rng(y), taken = [], out = label.map(() => '');
+    label.map((_, i) => i).sort((a, b) => size[b] - size[a]).forEach(i => {
+      const half = label[i].length * 3 + 5, cx = fx(x[i]) * w, cy = fy(y[i]) * h;
+      if (taken.some(q => Math.abs(q.cx - cx) < q.half + half && Math.abs(q.cy - cy) < 18)) return;
+      taken.push({ cx, cy, half }); out[i] = label[i];
+    });
+    return out;
   }
 
   function changesCard(changes) {
@@ -563,8 +488,8 @@
     const rows = (changes || []).slice(0, 12).map(c => `<li><span class="badge ${c.undone ? '' : c.kind === 'undo' ? 'warn' : 'info'}">${c.kind === 'plan' ? 'P' : c.kind === 'undo' ? '↶' : 'T'}</span><span>
         <b>${esc(c.summary)}</b>${c.undone ? ' <span class="mut">(undone)</span>' : ''}<br><span class="tk">${esc(F.date(c.at))} ${esc(String(c.at).slice(11, 16))} · ${c.source === 'agent' ? 'agent' : 'you'} · ${esc(c.file)}</span>
         ${c.reason ? `<div class="mut wrap-txt" style="font-size:12px">${esc(c.reason)}</div>` : ''}
-        ${!c.undone && c.kind !== 'undo' ? `<button class="btn ghost" data-undo="${esc(c.id)}" style="height:26px;margin-top:4px;font-size:12px">Undo</button>` : ''}</span></li>`).join('');
-    return card('Changes to targets and plan', rows ? `<ul class="insights">${rows}</ul>` : '<p class="mut">No changes yet. When the agent changes a target or the plan it shows up here, with an undo button.</p>',
+        ${!c.undone && c.kind !== 'undo' ? `<button class="btn ghost" data-undo="${esc(c.id)}" style="height:26px;margin-top:4px;font-size:12px">Undo</button>` : ''}</span></li>`);
+    return card('Changes to targets and plan', rows.length ? `<ul class="insights">${rows.slice(0, 3).join('')}</ul>${rows.length > 3 ? `<details class="older"><summary>${rows.length - 3} earlier changes</summary><ul class="insights">${rows.slice(3).join('')}</ul></details>` : ''}` : '<p class="mut">No changes yet. When the agent changes a target or the plan it shows up here, with an undo button.</p>',
       'Every change is backed up first (data/agent/backups)');
   }
   function bindChanges(el) {
@@ -588,91 +513,15 @@
   async function afterPlanChange(targets) {
     await loadPlan();
     if (targets) { setRefreshing(true, 'Applying new targets…'); try { const st = await pollUntilDone(); if (!st.error) await loadReport(); } finally { setRefreshing(false); } }
-    if (S.tab === 'overview' || S.tab === 'holdings') render();
-  }
-
-  // ------------------------------------------------------------------ HERO: account value you can scrub through
-  let heroPlayed = false;
-  function renderHero() {
-    const t = T(); const hist = D.account_history; const a = D.account;
-    let dates, val, dep;
-    if (hist) {
-      const st = rangeStart(hist.dates[hist.dates.length - 1], S.ovRange);
-      const i0 = Math.max(0, hist.dates.findIndex(d => d > st));
-      dates = hist.dates.slice(i0); val = hist.value.slice(i0); dep = hist.net_deposits.slice(i0);
-    } else {
-      dates = D.snapshots.map(s => s.date); val = D.snapshots.map(s => s.total_value); dep = D.snapshots.map(s => s.net_deposits);
-    }
-    const n = dates.length; if (!n) return;
-    const lo = Math.min(...val.filter(ok), ...dep.filter(ok)), hi = Math.max(...val.filter(ok), ...dep.filter(ok));
-    const pad = (hi - lo) * 0.08 || hi * 0.05;
-    const gd = document.getElementById('ov-hero');
-    plot(gd, [
-      { x: dates, y: dep, mode: 'lines', line: { color: t.ink2, width: 1.4, dash: 'dot' }, hoverinfo: 'skip' },
-      { x: dates, y: val, mode: 'lines', line: { color: t.heroA, width: 2.4 }, fill: 'tozeroy',
-        fillgradient: { type: 'vertical', colorscale: [[0, rgba(t.heroB, 0)], [1, rgba(t.heroA, 0.26)]] }, hoverinfo: 'skip' },
-      { x: [dates[n - 1]], y: [val[n - 1]], mode: 'markers', marker: { size: 11, color: t.gold, line: { color: t.card, width: 3 } }, hoverinfo: 'skip' },
-    ], layout({
-      margin: { l: 0, r: 0, t: 6, b: 26 }, hovermode: false, dragmode: false,
-      xaxis: { showgrid: false, showline: false, ticks: '', tickfont: { color: t.mut, size: 11 }, automargin: false, fixedrange: true,
-        range: [dates[0], new Date(Date.parse(dates[n - 1]) + (Date.parse(dates[n - 1]) - Date.parse(dates[0])) * 0.012).toISOString().slice(0, 10)] },
-      yaxis: { range: [lo - pad, hi + pad], showgrid: true, gridcolor: rgba(t.mut, 0.12), showticklabels: false, fixedrange: true, automargin: false },
-    }), { staticPlot: false });
-
-    const ms = dates.map(d => Date.parse(d + 'T00:00:00Z'));
-    const num = $('#hero-num'), gain = $('#hero-gain'), chg = $('#hero-chg'), dt = $('#hero-date'), scrub = $('#scrub'), dot = scrub.querySelector('i');
-    const g0 = val[0] - dep[0];
-    const rangeTxt = { '3M': 'in the last 3 months', '6M': 'in the last 6 months', YTD: 'this year', '1Y': 'in the last 12 months', MAX: 'since the start' }[S.ovRange] || '';
-    const show = (i, live) => {
-      const v = i === n - 1 && !live ? a.total_value : val[i];
-      num.textContent = F.money(v);
-      const g = val[i] - dep[i];
-      gain.className = 'chip ' + tone(g); gain.textContent = `${F.money(g, 0, true)} vs money in`;
-      const d = g - g0;
-      chg.className = 'chip ' + tone(d);
-      chg.textContent = i === 0 ? 'Start of range' : `${F.money(d, 0, true)} ${i === n - 1 && !live ? rangeTxt : 'since ' + F.date(dates[0])}`;
-      dt.textContent = i === n - 1 && !live ? `Today, prices to ${F.date(D.meta.price_date)}` : F.date(dates[i]);
-    };
-    const place = i => {
-      const fl = gd._fullLayout; if (!fl || !fl.xaxis) return;
-      const xa = fl.xaxis, ya = fl.yaxis;
-      scrub.style.left = (xa._offset + xa.l2p(ms[i])) + 'px';
-      dot.style.top = (ya._offset + ya.l2p(val[i])) + 'px';
-    };
-    const nearest = px => {
-      const xa = gd._fullLayout.xaxis; const x = xa.p2l(px - xa._offset);
-      let lo2 = 0, hi2 = n - 1;
-      while (hi2 - lo2 > 1) { const m = (lo2 + hi2) >> 1; if (ms[m] < x) lo2 = m; else hi2 = m; }
-      return Math.abs(ms[lo2] - x) <= Math.abs(ms[hi2] - x) ? lo2 : hi2;
-    };
-    show(n - 1, false);
-    const wrap = $('#hero-wrap');
-    const move = e => { const r = wrap.getBoundingClientRect(); const i = nearest(e.clientX - r.left); place(i); scrub.classList.add('on'); show(i, true); };
-    wrap.addEventListener('pointermove', move);
-    wrap.addEventListener('pointerdown', move);
-    wrap.addEventListener('pointerleave', () => { scrub.classList.remove('on'); show(n - 1, false); });
-
-    // one orchestrated moment: on first load the marker plays the history forward
-    if (!heroPlayed && !REDUCED && n > 10) {
-      heroPlayed = true;
-      const t0 = performance.now(), dur = 1400;
-      scrub.classList.add('on');
-      const step = now => {
-        if (!document.body.contains(gd)) return;
-        const p = Math.min(1, (now - t0) / dur); const e = 1 - Math.pow(1 - p, 3);
-        const i = Math.round(e * (n - 1)); place(i); show(i, p < 1);
-        if (p < 1) requestAnimationFrame(step); else setTimeout(() => { if (!wrap.matches(':hover')) scrub.classList.remove('on'); }, 500);
-      };
-      requestAnimationFrame(step);
-    }
-    heroPlayed = true;
+    dataVer++; navBadges(); if (['overview', 'trades', 'holdings'].includes(S.tab)) render();
   }
 
   function effectiveN() { const w = D.holdings.map(h => h.weight); const hhi = sum(w.map(x => x * x)); return hhi ? 1 / hhi : NaN; }
 
   function insights() {
     const out = []; const a = D.account;
-    (D.rebalance || []).filter(r => r.status !== 'in band').forEach(r => out.push([r.capped || !r.held ? 'warn' : 'crit', `<b>Rebalance ${esc(r.name)}</b>: ${F.pct(r.weight)} is ${r.status === 'above band' ? 'above' : 'below'} its ${F.pctT(r.low)}–${F.pctT(r.high)} band. <b>${r.action} ${F.money(Math.abs(r.trade_value))}</b>${ok(r.trade_shares) ? ` (≈${F.num(Math.abs(r.trade_shares), 1)} shares)` : ''} ${r.capped ? 'this month, the limit of your sleeve budget' : `to get back to ${F.pctT(r.target)}`}. <a href="#overview" data-ovtrades>Trades</a>`]));
+const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over = off.filter(r => r.status === 'above band'), under = off.filter(r => r.status !== 'above band'); const names = L => L.map(r => esc(String(r.name).replace(/\s*\((Acc|Dist)\)\s*$/i, ''))).join(', ');
+    if (off.length) out.push(['warn', `<b>${off.length} of your ${D.rebalance.length} targets are outside their band.</b> ${over.length ? `Too much: ${names(over)}. ` : ''}${under.length ? `Too little: ${names(under)}. ` : ''}<a href="#trades">See the orders</a>`]);
     const cashShare = a.cash / a.total_value;
     if (cashShare > 0.25) out.push(['info', `<b>${F.pct(cashShare, 0)} of the account is cash</b> (${F.money(a.cash)}), which earned ${F.money(a.income_12m?.interest)} interest in the last 12 months.`]);
     const rm = riskModel('3Y');
@@ -681,7 +530,7 @@
       if (hot) out.push(['warn', `<b>${esc(shortOf(hot.sym))}</b> is ${F.pct(hot.w, 0)} of holdings but drives <b>${F.pct(hot.share, 0)} of portfolio risk</b>.`]);
     }
     const sl = slice('holdings', '1Y'); const m = metrics(sl.r, sl.b);
-    if (m && m.beta > 1.15) out.push(['warn', `Holdings move <b>${F.num(m.beta)}×</b> the ${esc(benchName())} (1-year beta): a 10% market fall would cost about ${F.money(-0.1 * m.beta * a.invested)}.`]);
+    if (m && m.beta > 1.15) out.push(['warn', `Holdings move <b>${F.num(m.beta)}×</b> the ${esc(benchName())} (1-year beta): a 10% market fall would cost about ${F.money(0.1 * m.beta * a.invested)}.`]);
     if (m && m.beta < 0.85) out.push(['info', `Holdings are defensive versus the ${esc(benchName())} (beta ${F.num(m.beta)}).`]);
     const cs = D.country_summary || {};
     if (cs.em_weight > 0.25) out.push(['info', `<b>${F.pct(cs.em_weight, 0)}</b> of holdings sit in countries with a country risk premium above 2% (exposure-weighted premium ${F.pct(cs.weighted_crp, 2)}).`]);
@@ -703,13 +552,46 @@
     return out.slice(0, 7);
   }
 
+  // ------------------------------------------------------------------ BROKERS
+  // Every broker in use, plus the one new money should go to when it isn't connected yet
+  function brokerList() {
+    const a = D.account; const L = (D.brokers || []).length ? [...D.brokers] : [{ name: 'Trading 212', status: 'ok', value: a.total_value, cash: a.cash, invested: a.invested }];
+    if (D.meta.new_money && !L.some(b => b.name === D.meta.new_money)) L.push({ name: D.meta.new_money, status: 'setup', value: null, cash: null, invested: null });
+    return L;
+  }
+  const atBroker = (h, name) => (h.brokers ? h.brokers[name] : name === 'Trading 212' ? h : null) || null;
+  // a holding as one broker sees it; weights stay a share of all holdings together
+  function brokerRow(h, name) {
+    const p = atBroker(h, name); if (!p) return null;
+    const f = h.value ? p.value / h.value : 0;
+    return { ...h, quantity: p.quantity, value: p.value, cost: p.cost, pnl: p.pnl, avg_price: p.avg_price, pnl_pct: p.cost ? p.pnl / p.cost : NaN,
+      weight: h.weight * f, day_pl: ok(h.day_pl) ? h.day_pl * f : h.day_pl, risk_share: ok(h.risk_share) ? h.risk_share * f : h.risk_share };
+  }
+  function brokersCard() {
+    const L = brokerList(); if (L.length < 2) return '';
+    const t = T(); const total = sum(L.map(b => b.value || 0)); const nm = D.meta.new_money;
+    const status = b => ({
+      ok: '<span class="badge-s good">Up to date</span>', saved: `<span class="badge-s warn">Positions of ${F.date(b.as_of)}</span>`,
+      missing: '<span class="badge-s warn">Sign-in needed</span>', setup: '<span class="badge-s info">Not connected yet</span>',
+    }[b.status] || '');
+    const big = [...L].filter(b => ok(b.value)).sort((x, y) => y.value - x.value)[0];
+    const setup = L.some(b => b.status === 'setup' && b.name === 'Saxo') ? (D.meta.saxo_env === 'sim'
+      ? ' The Saxo keys in use are for its simulation (play money), so your real account is not included. It needs a live app from developer.saxo.' : ' Your Saxo account is not set up in the dashboard yet.') : '';
+    return card('Your money by broker', `<div style="display:flex;gap:2px;height:12px;border-radius:6px;overflow:hidden;background:var(--card2);margin-bottom:10px" aria-hidden="true">${L.map((b, i) => (b.value > 0 ? `<i style="flex:${b.value / total};background:${t.s[i]}"></i>` : '')).join('')}</div>
+      <div class="tbl-wrap"><table><thead><tr><th class="l">Broker</th><th>Value</th><th>Share</th><th>Holdings</th><th>Cash</th><th>Positions</th><th class="l">Status</th></tr></thead><tbody>${L.map((b, i) => `<tr class="click" data-broker="${esc(b.name)}">
+        <td class="l"><i style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:${t.s[i]}"></i><b>${esc(b.name)}</b>${b.name === nm ? ' <span class="pill buy">New money</span>' : ''}</td>
+        <td>${ok(b.value) ? F.money(b.value) : '–'}</td><td>${ok(b.value) ? F.pct(b.value / total) : '–'}</td><td>${ok(b.invested) ? F.money(b.invested) : '–'}</td><td>${ok(b.cash) ? F.money(b.cash) : '–'}</td>
+        <td>${ok(b.value) ? D.holdings.filter(h => atBroker(h, b.name)).length : '–'}</td><td class="l">${status(b)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="note">${big && total ? `${esc(big.name)} holds ${F.pct(big.value / total, 0)} of the money shown here.` : ''}${nm ? ` New savings go to ${esc(nm)}.` : ''}${setup}</p>`, 'Click a broker to see its positions');
+  }
+
   // ------------------------------------------------------------------ HOLDINGS
   const H_VIEWS = {
     overview: [
       ['value', 'Value', h => F.money(h.value)], ['weight', 'Weight', h => `${F.pct(h.weight)}<span class="wbar" style="width:${(h.weight * 120).toFixed(0)}px"></span>`],
       ['day_ret', 'Session', h => `<span class="${tone(h.day_ret)}">${F.pct(h.day_ret, 2, true)}</span>`],
-      ['day_pl', 'Session €', h => `<span class="${tone(h.day_pl)}">${F.money(h.day_pl, 0, true)}</span>`],
-      ['pnl', 'Unrealised', h => `<span class="${tone(h.pnl)}">${F.money(h.pnl, 0, true)}</span>`],
+      ['day_pl', 'Session €', h => `<span class="${toneM(h.day_pl)}">${F.money(h.day_pl, 0, true)}</span>`],
+      ['pnl', 'Unrealised', h => `<span class="${toneM(h.pnl)}">${F.money(h.pnl, 0, true)}</span>`],
       ['pnl_pct', 'P/L %', h => `<span class="${tone(h.pnl_pct)}">${F.pct(h.pnl_pct, 1, true)}</span>`],
       ['spark', '90 days', h => spark(h.spark), true],
     ],
@@ -724,14 +606,22 @@
       ['quantity', 'Quantity', h => F.qty(h.quantity)], ['avg_price', 'Avg price', h => F.num(h.avg_price, 2) + ' <span class="tk">' + esc(h.currency) + '</span>'],
       ['current_price', 'Price', h => F.num(h.current_price, 2)], ['cost', 'Cost', h => F.money(h.cost)],
       ['country_label', 'Country', h => esc(h.country_label), false, 'l'], ['top_sector', 'Main sector', h => esc(h.top_sector), false, 'l'],
-      ['realised', 'Realised', h => `<span class="${tone(h.realised)}">${F.money(h.realised, 0, true)}</span>`], ['trades', 'Trades', h => h.trades ?? '–'],
+      ['realised', 'Realised', h => `<span class="${toneM(h.realised)}">${F.money(h.realised, 0, true)}</span>`], ['trades', 'Trades', h => h.trades ?? '–'],
     ],
   };
 
   function renderHoldings(el) {
-    const cols = H_VIEWS[S.hView];
+    const BL = brokerList(); const multi = BL.length > 1;
+    if (!BL.some(b => b.name === S.hBroker)) S.hBroker = 'all';
+    const one = multi && S.hBroker !== 'all' ? BL.find(b => b.name === S.hBroker) : null;
+    const split = multi && !one && S.hView !== 'returns' ? BL.filter(b => ok(b.value)) : [];
+    const cols = [...H_VIEWS[S.hView]];
+    const key = S.hView === 'details' ? 'quantity' : 'value';
+    if (split.length > 1) cols.splice(1, 0, ...split.map(b => ['at:' + b.name, esc(b.name), h => (ok(h['at:' + b.name]) ? (key === 'value' ? F.money : F.qty)(h['at:' + b.name]) : '<span class="mut">–</span>')]));
+    const base = one ? D.holdings.map(h => brokerRow(h, one.name)).filter(Boolean)
+      : split.length > 1 ? D.holdings.map(h => ({ ...h, ...Object.fromEntries(split.map(b => ['at:' + b.name, (atBroker(h, b.name) || {})[key]])) })) : D.holdings;
     const q = S.hSearch.toLowerCase();
-    let rows = D.holdings.filter(h => !q || (h.name + ' ' + h.ticker + ' ' + (h.symbol || '') + ' ' + (h.country_label || '')).toLowerCase().includes(q));
+    let rows = base.filter(h => !q || (h.name + ' ' + h.ticker + ' ' + (h.symbol || '') + ' ' + (h.country_label || '')).toLowerCase().includes(q));
     const k = S.hSort.key;
     rows.sort((x, y) => {
       const a = k === 'name' ? x.short : x[k], b = k === 'name' ? y.short : y[k];
@@ -740,29 +630,48 @@
     });
     const arr = key => (S.hSort.key === key ? `<span class="arr">${S.hSort.dir > 0 ? '▲' : '▼'}</span>` : '');
     const head = `<th class="l" data-k="name">Holding${arr('name')}</th>` + cols.map(c => `<th data-k="${c[0]}" class="${c[4] || ''}">${c[1]}${c[3] ? '' : arr(c[0])}</th>`).join('');
-    const body = rows.map(h => `<tr class="click" data-sym="${esc(h.symbol || '')}"><td class="l"><div class="nm">${esc(h.short)}</div><div class="tk">${esc(h.ticker)}${h.symbol ? ' · ' + esc(h.symbol) : ''}${h.type ? ' · ' + esc(h.type) : ''}</div></td>${cols.map(c => `<td class="${c[4] || ''}">${c[2](h)}</td>`).join('')}</tr>`).join('');
+    const body = rows.map(h => `<tr class="click" tabindex="0" data-sym="${esc(h.symbol || h.ticker)}"><td class="l"><div class="nm">${esc(fullName(h))}</div><div class="tk">${esc(h.ticker)}${h.symbol ? ' · ' + esc(h.symbol) : ''}${h.type ? ' · ' + esc(h.type) : ''}${(D.brokers || []).length > 1 && h.brokers ? ' · ' + Object.keys(h.brokers).map(esc).join(' + ') : ''}</div></td>${cols.map(c => `<td class="${c[4] || ''}">${c[2](h)}</td>`).join('')}</tr>`).join('');
     const tot = { value: sum(rows.map(h => h.value)), pnl: sum(rows.map(h => h.pnl)), day: sum(rows.map(h => h.day_pl || 0)), cost: sum(rows.map(h => h.cost)) };
-    const foot = S.hView === 'overview' ? `<tr class="tfoot"><td class="l">Total (${rows.length})</td><td>${F.money(tot.value)}</td><td>${F.pct(sum(rows.map(h => h.weight)))}</td><td></td><td class="${tone(tot.day)}">${F.money(tot.day, 0, true)}</td><td class="${tone(tot.pnl)}">${F.money(tot.pnl, 0, true)}</td><td class="${tone(tot.pnl)}">${F.pct(tot.cost ? tot.pnl / tot.cost : NaN, 1, true)}</td><td></td></tr>` : '';
+    const foot = S.hView === 'overview' ? `<tr class="tfoot"><td class="l">Total holdings (${rows.length})</td><td>${F.money(tot.value)}</td>${split.length > 1 ? split.map(b => `<td>${F.money(sum(rows.map(h => h['at:' + b.name] || 0)))}</td>`).join('') : ''}<td>${F.pct(sum(rows.map(h => h.weight)))}</td><td></td><td class="${toneM(tot.day)}">${F.money(tot.day, 0, true)}</td><td class="${toneM(tot.pnl)}">${F.money(tot.pnl, 0, true)}</td><td class="${toneM(tot.pnl)}">${F.pct(tot.cost ? tot.pnl / tot.cost : NaN, 1, true)}</td><td></td></tr>` : '';
+    // cash next to the holdings: per broker, and what the account adds up to
+    const CB = (one ? [one] : BL).filter(b => ok(b.cash)); const cash = sum(CB.map(b => b.cash)); const acct = sum(CB.map(b => b.value));
+    const pend = b => (b.value || 0) - (b.invested || 0) - (b.cash || 0); const pending = sum(CB.map(pend)); const held = sum(base.map(h => h.value));
+    const pendTxt = 'Mostly card payments still being processed'; const cp = cashPlan();
+    const cashTop = CB.length ? `<div class="kpis" id="h-cash">${[
+      kpi('Holdings', F.money(held), `${base.length} positions${acct ? ', ' + F.pct(held / acct, 0) + ' of the account' : ''}`),
+      kpi(one ? `Cash at ${esc(one.name)}` : 'Cash', F.money(cash), acct ? F.pct(cash / acct, 0) + ' of the account' : ''),
+      ...(CB.length > 1 ? CB.map(b => kpi(`Cash at ${esc(b.name)}`, F.money(b.cash), b.status === 'saved' ? `as of ${F.date(b.as_of)}` : `${F.pct(cash ? b.cash / cash : 0, 0)} of your cash`)) : []),
+      ...(!one && ok(cp.spare) ? [kpi(cp.spare >= 0 ? 'Free to invest' : 'Short of buffer', F.money(Math.abs(cp.spare)), `${cp.months}-month buffer is ${F.money(cp.buffer)}`)] : []),
+      kpi(one ? `Total at ${esc(one.name)}` : 'Account total', F.money(acct), Math.abs(pending) >= 1 ? `incl. ${F.money(pending)} not yet booked` : 'holdings and cash'),
+    ].join('')}</div>` : '';
+    const showCash = CB.length > 0 && (!q || 'cash'.includes(q));
+    const cashRow = (label, sub, f, cls = '') => { const v = sum(CB.map(f)); const cell = c => c[0] === 'value' ? F.money(v) : c[0].startsWith('at:') && key === 'value' ? (b => (b ? F.money(f(b)) : '–'))(CB.find(b => 'at:' + b.name === c[0])) : c[0] === 'weight' && acct ? `<span class="tk">${F.pct(v / acct)} of account</span>` : '';
+      const vals = cols.map(cell); const inName = !cols.some(c => c[0] === 'value');
+      return `<tr class="${cls}"><td class="l"><div class="nm">${label}${inName ? ` <span class="num">${F.money(v)}</span>` : ''}</div>${sub ? `<div class="tk">${sub}</div>` : ''}</td>${vals.map(x => `<td>${x}</td>`).join('')}</tr>`; };
+    const cashRows = showCash ? cashRow('Cash', CB.map(b => `${esc(b.name)} ${F.money(b.cash)}`).join(' · '), b => b.cash, 'cash') + (q ? '' : (Math.abs(pending) >= 1 ? cashRow('Not yet booked', pendTxt, pend, 'cash') : '') + cashRow(one ? `Total at ${esc(one.name)}` : 'Account total', '', b => b.value, 'tfoot')) : '';
     const t = T();
-    el.innerHTML = `${rebalanceCard()}
-      <div class="controls">
-        <input type="search" id="h-search" placeholder="Search holdings, tickers, countries…" value="${esc(S.hSearch)}">
+    el.innerHTML = `<div class="controls">
+        <input type="search" id="h-search" placeholder="Search holdings, cash, countries…" value="${esc(S.hSearch)}">
         ${seg('hView', [['overview', 'Overview'], ['returns', 'Returns & risk'], ['details', 'Details']], S.hView)}
-        <span class="card-s">${D.holdings.length} positions · click a row for details</span>
+        ${multi ? seg('hBroker', [['all', 'Both brokers'], ...BL.map(b => [b.name, esc(b.name)])], S.hBroker) : ''}
+        <span class="card-s">${base.length} positions${one ? ` at ${esc(one.name)}${ok(one.cash) ? ` · ${F.money(one.cash)} cash` : ''} · weights are a share of all your holdings` : ''} · click a row for details</span>
       </div>
-      <div class="card flush"><div class="tbl-wrap"><table class="sortable" id="h-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
+      ${one && !base.length ? `<div class="card"><p class="mut">${one.status === 'setup' ? `${esc(one.name)} is not connected yet, so its positions can't be shown.` : one.status === 'missing' ? `Sign in to ${esc(one.name)} to see its positions.` : `No positions at ${esc(one.name)} yet.`}</p></div><div class="gap"></div>` : ''}
+      ${cashTop}
+      <div class="card flush"><div class="tbl-wrap"><table class="sortable" id="h-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody><tfoot>${foot}${cashRows}</tfoot></table></div></div>
       <div class="gap"></div>
       <div class="grid g2">
         ${card('Unrealised P/L by holding', chart('h-pnl', Math.max(260, rows.length * 26 + 40)))}
         ${card('Return vs volatility (1Y)', chart('h-scatter', Math.max(260, rows.length * 26 + 40)), 'Bubble size = position value')}
-      </div>`;
-    const s2 = [...D.holdings].sort((a, b) => a.pnl - b.pnl);
+      </div>
+      <div class="gap"></div>${rebalanceCard()}`;
+    const s2 = [...base].sort((a, b) => a.pnl - b.pnl);
     plot('h-pnl', [{ type: 'bar', orientation: 'h', y: s2.map(h => h.short), x: s2.map(h => h.pnl), marker: { color: s2.map(h => (h.pnl >= 0 ? t.s[0] : t.divNeg)), cornerradius: 4 },
       customdata: s2.map(h => [F.money(h.pnl, 0, true), F.pct(h.pnl_pct, 1, true)]), hovertemplate: '%{y}: %{customdata[0]} (%{customdata[1]})<extra></extra>' }],
     layout({ xaxis: { tickprefix: '€', tickformat: ',.0f', zeroline: true, zerolinecolor: t.axis }, yaxis: { showgrid: false } }));
-    const sc = D.holdings.filter(h => ok(h.vol_1y) && ok(h.ret_1y));
+    const sc = base.filter(h => ok(h.vol_1y) && ok(h.ret_1y));
     const maxV = Math.max(...sc.map(h => h.value), 1);
-    plot('h-scatter', [{ type: 'scatter', mode: 'markers+text', x: sc.map(h => h.vol_1y), y: sc.map(h => h.ret_1y), text: sc.map(h => (h.weight > 0.045 ? h.short.split(' ').slice(0, 3).join(' ') : '')),
+    plot('h-scatter', [{ type: 'scatter', mode: 'markers+text', x: sc.map(h => h.vol_1y), y: sc.map(h => h.ret_1y), text: spread(sc.map(h => h.vol_1y), sc.map(h => h.ret_1y), sc.map(h => brief(h).split(' ').slice(0, 3).join(' ')), sc.map(h => h.value)),
       textposition: 'top center', textfont: { size: 10, color: t.ink2 }, customdata: sc.map(h => h.symbol),
       marker: { size: sc.map(h => 10 + 30 * Math.sqrt(h.value / maxV)), color: rgba(t.s[0], 0.55), line: { color: t.card, width: 2 } },
       hovertext: sc.map(h => h.short), hovertemplate: '%{hovertext}<br>Return %{y:.1%} · Volatility %{x:.1%}<extra></extra>' }],
@@ -776,8 +685,8 @@
       const key = th.dataset.k; if (key === 'spark') return;
       S.hSort = { key, dir: S.hSort.key === key ? -S.hSort.dir : (key === 'name' || key === 'country_label' || key === 'top_sector' ? 1 : -1) }; render();
     }));
-    $$('tr.click', el).forEach(tr => tr.addEventListener('click', () => openHolding(tr.dataset.sym)));
-    bindSegs(el, { hView: v => { S.hView = v; render(); } });
+    $$('tr.click', el).forEach(tr => { tr.addEventListener('click', () => openHolding(tr.dataset.sym)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') openHolding(tr.dataset.sym); }); });
+    bindSegs(el, { hView: v => { S.hView = v; render(); }, hBroker: v => { S.hBroker = v; render(); } });
   }
 
   function rebalanceCard() {
@@ -795,14 +704,14 @@
     const order = r => r.status === 'in band'
       ? `<span class="mut">No action. Trim above ${F.money(r.trim_at)}, top up below ${F.money(r.topup_at)} (at today's invested total).</span>`
       : `<b>${r.action} ${F.money(Math.abs(r.trade_value))}</b>${ok(r.trade_shares) ? ` ≈ ${F.num(Math.abs(r.trade_shares), 1)} shares at ~${F.num(r.price, 3)} ${esc(r.currency)}` : ''}${r.capped ? `<div class="tk">This month's share of your sleeve budget; ${F.money(r.uncapped_trade)} to go to the ${F.pctT(r.target)} target</div>` : ''}`;
-    const row = (r, sub) => `<tr><td class="l"${sub ? ' style="padding-left:26px"' : ''}><div class="nm">${esc(r.name)}</div><div class="tk">${esc(r.ticker)}${r.symbol ? ' · ' + esc(r.symbol) : ''}${r.held ? '' : ' · not held yet'}${r.note ? ' · ' + esc(r.note) : ''}</div></td>
+    const row = (r, sub) => `<tr><td class="l" style="white-space:normal;min-width:240px${sub ? ';padding-left:26px' : ''}"><div class="nm">${esc(r.name)}</div><div class="tk">${esc(r.ticker)}${r.symbol ? ' · ' + esc(r.symbol) : ''}${r.held ? '' : ' · not held yet'}${r.note ? ' · ' + esc(r.note) : ''}</div></td>
       <td>${F.pct(r.weight)}</td><td>${F.pctT(r.target)} <span class="tk">(${F.pctT(r.low)}–${F.pctT(r.high)})</span></td><td>${gauge(r)}</td>
-      <td class="l">${statusPill(r)}</td><td class="l wrap-txt">${order(r)}</td></tr>`;
+      <td class="l">${statusPill(r)}</td><td class="l wrap-txt" style="min-width:210px">${order(r)}</td></tr>`;
     const groups = D.rebalance_groups || [];
     const grow = g => `<tr class="grp"><td class="l"><div class="nm">${esc(g.name)}</div><div class="tk">Sleeve of ${g.members.length} · budget ${g.phase === 'not started' ? `${F.money(g.initial_budget)} to start, then ` : ''}${F.money(g.monthly_budget)}/month</div></td>
       <td><b>${F.pct(g.weight)}</b></td><td>${F.pctT(g.target)} <span class="tk">(${F.pctT(g.low)}–${F.pctT(g.high)})</span></td><td>${gauge({ ...g })}</td>
       <td class="l">${g.status === 'in band' ? '<span class="pill">In band</span>' : `<span class="pill ${g.status === 'below band' ? 'buy' : ''}">${g.status === 'below band' ? 'Build up' : 'Above band'}</span>`}</td>
-      <td class="l wrap-txt mut">${g.gap_to_target > 0 ? `${F.money(g.gap_to_target)} to target at today's size · see Upcoming months on Overview › Trades for when it gets there` : 'At or above target'}</td></tr>`;
+      <td class="l wrap-txt mut" style="min-width:210px">${g.gap_to_target > 0 ? `${F.money(g.gap_to_target)} to target at today's size · see Upcoming months on the Trades page for when it gets there` : 'At or above target'}</td></tr>`;
     const inGroup = new Set(groups.flatMap(g => g.members));
     const rowsHtml = groups.map(g => grow(g) + rules.filter(r => g.members.includes(r.ticker)).map(r => row(r, true)).join('')).join('')
       + rules.filter(r => !inGroup.has(r.ticker)).map(r => row(r, false)).join('');
@@ -947,7 +856,7 @@
     // drawdown episodes
     const full = slice(S.riskMode, 'MAX');
     const eps = drawdownEpisodes(full.dates, full.r);
-    const epsT = `<table><thead><tr><th class="l">Peak</th><th class="l">Trough</th><th class="l">Recovered</th><th>Depth</th></tr></thead><tbody>${eps.map(e => `<tr><td class="l">${F.date(e.start)}</td><td class="l">${F.date(e.trough)}</td><td class="l">${e.recovery ? F.date(e.recovery) : '<span class="mut">not yet</span>'}</td><td class="neg">${F.pct(e.depth, 1)}</td></tr>`).join('')}</tbody></table>`;
+    const epsT = `<table class="tight"><thead><tr><th class="l">Peak</th><th class="l">Trough</th><th class="l">Recovered</th><th>Depth</th></tr></thead><tbody>${eps.map(e => `<tr><td class="l">${F.date(e.start)}</td><td class="l">${F.date(e.trough)}</td><td class="l">${e.recovery ? F.date(e.recovery) : '<span class="mut">not yet</span>'}</td><td class="neg">${F.pct(e.depth, 1)}</td></tr>`).join('')}</tbody></table>`;
 
     el.innerHTML = `
       <div class="controls">
@@ -1027,7 +936,7 @@
       const lbl = ordC.map(i => shortOf(rm.syms[i]).split(' ').slice(0, 3).join(' '));
       const z = ordC.map(i => ordC.map(j => rm.corr[i][j]));
       plot('r-corr', [{ type: 'heatmap', z, x: lbl, y: lbl, zmin: -1, zmax: 1, colorscale: divScale(t), xgap: 2, ygap: 2,
-        text: z.map(r => r.map(v => v.toFixed(2))), texttemplate: '%{text}', textfont: { size: 10 }, hovertemplate: '%{y} vs %{x}: %{z:.2f}<extra></extra>', colorbar: { thickness: 10, outlinewidth: 0 } }],
+        text: z.map(r => r.map(v => v.toFixed(2))), texttemplate: z.length <= 10 && innerWidth > 700 ? '%{text}' : '', textfont: { size: 10 }, hovertemplate: '%{y} vs %{x}: %{z:.2f}<extra></extra>', colorbar: { thickness: 10, outlinewidth: 0 } }],
       layout({ yaxis: { autorange: 'reversed', showgrid: false }, xaxis: { showgrid: false, tickangle: -35 } }));
     }
     // scenario builder
@@ -1177,7 +1086,7 @@
       layout({ xaxis: { tickformat: '.0%', range: [0, Math.max(...be.map(b => bk[b])) * 1.25] }, yaxis: { showgrid: false } }));
     const bb = real.filter(r => ok(r.crp));
     const mw = Math.max(...bb.map(r => r.weight), 0.01);
-    plot('c-bubble', [{ type: 'scatter', mode: 'markers+text', x: bb.map(r => r.crp), y: bb.map(r => r.weight), text: bb.map(r => (r.weight > 0.035 ? r.country : '')), textposition: 'top center', textfont: { size: 10, color: t.ink2 },
+    plot('c-bubble', [{ type: 'scatter', mode: 'markers+text', x: bb.map(r => r.crp), y: bb.map(r => r.weight), text: spread(bb.map(r => r.crp), bb.map(r => r.weight), bb.map(r => r.country), bb.map(r => r.weight), 300, 190), textposition: 'top center', textfont: { size: 10, color: t.ink2 },
       marker: { size: bb.map(r => 8 + 34 * Math.sqrt(r.weight / mw)), color: rgba(t.s[0], 0.5), line: { color: t.card, width: 2 } }, customdata: bb.map(r => r.country), hovertemplate: '%{customdata}: exposure %{y:.1%}, CRP %{x:.2%}<extra></extra>' }],
     layout({ xaxis: { tickformat: '.1%', title: { text: 'Country risk premium' } }, yaxis: { tickformat: '.0%', title: { text: 'Exposure' } } }));
     const ccys = [...new Set([...Object.keys(D.econ_currency), ...Object.keys(D.listing_currency)])].sort((a, b) => (D.econ_currency[b] || 0) - (D.econ_currency[a] || 0)).filter(c => (D.econ_currency[c] || 0) > 0.004 || (D.listing_currency[c] || 0) > 0.004).slice(0, 14);
@@ -1199,7 +1108,7 @@
     const q = S.tSearch.toLowerCase();
     let trades = act.trades.filter(x => (S.tSide === 'all' || x.side === S.tSide) && (!q || (x.name + ' ' + x.ticker).toLowerCase().includes(q)));
     const nTrades = trades.length; trades = trades.slice(0, S.tLimit);
-    const ttable = `<table><thead><tr><th class="l">Date</th><th class="l">Instrument</th><th class="l">Side</th><th>Quantity</th><th>Price</th><th>Value</th><th>Realised</th><th class="l">Via</th></tr></thead><tbody>${trades.map(x => `<tr><td class="l">${F.date(x.date)}</td><td class="l"><div class="nm" style="min-width:140px">${esc(x.name)}</div><div class="tk">${esc(x.ticker)}</div></td><td class="l"><span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side === 'BUY' ? 'Buy' : 'Sell'}</span></td><td>${F.qty(x.qty)}</td><td>${F.num(x.price, 2)} <span class="tk">${esc(x.currency || '')}</span></td><td>${F.money(x.value, 2)}</td><td class="${tone(x.realised)}">${x.side === 'SELL' ? F.money(x.realised, 2, true) : ''}</td><td class="l tk">${esc((x.source || '').toLowerCase())}</td></tr>`).join('')}</tbody></table>`;
+    const ttable = `<table><thead><tr><th class="l">Date</th><th class="l">Instrument</th><th class="l">Side</th><th>Quantity</th><th>Price</th><th>Value</th><th>Realised</th><th class="l">Via</th></tr></thead><tbody>${trades.map(x => `<tr><td class="l">${F.date(x.date)}</td><td class="l"><div class="nm" style="min-width:140px">${esc(x.name)}</div><div class="tk">${esc(x.ticker)}</div></td><td class="l"><span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side === 'BUY' ? 'Buy' : 'Sell'}</span></td><td>${F.qty(x.qty)}</td><td>${F.num(x.price, 2)} <span class="tk">${esc(x.currency || '')}</span></td><td>${F.money(x.value, 2)}</td><td class="${toneM(x.realised)}">${x.side === 'SELL' ? F.money(x.realised, 2, true) : ''}</td><td class="l tk">${esc((x.source || '').toLowerCase())}</td></tr>`).join('')}</tbody></table>`;
     const pos = (act.positions || []).slice().sort((x, y) => (y.realised || 0) - (x.realised || 0));
     const ptable = `<table><thead><tr><th class="l">Instrument</th><th class="l">Status</th><th class="l">First trade</th><th class="l">Last trade</th><th>Trades</th><th>Bought</th><th>Sold</th><th>Realised P/L</th></tr></thead><tbody>${pos.map(p => `<tr><td class="l"><div class="nm" style="min-width:140px">${esc(p.name)}</div><div class="tk">${esc(p.ticker)}</div></td><td class="l">${p.open ? '<span class="pill buy">Open</span>' : '<span class="pill">Closed</span>'}</td><td class="l">${F.date(p.first)}</td><td class="l">${F.date(p.last)}</td><td>${p.trades}</td><td>${F.money(p.bought)}</td><td>${F.money(p.sold)}</td><td class="${tone(p.realised)}">${F.money(p.realised, 2, true)}</td></tr>`).join('')}</tbody><tr class="tfoot"><td class="l">Total</td><td></td><td></td><td></td><td>${sum(pos.map(p => p.trades || 0))}</td><td>${F.money(sum(pos.map(p => p.bought || 0)))}</td><td>${F.money(sum(pos.map(p => p.sold || 0)))}</td><td class="${tone(sum(pos.map(p => p.realised || 0)))}">${F.money(sum(pos.map(p => p.realised || 0)), 2, true)}</td></tr></table>`;
     const dtable = act.dividends.length ? `<table><thead><tr><th class="l">Paid</th><th class="l">Instrument</th><th>Shares</th><th>Per share</th><th>Amount</th></tr></thead><tbody>${act.dividends.map(d => `<tr><td class="l">${F.date(d.date)}</td><td class="l">${esc(d.name)}</td><td>${F.qty(d.quantity)}</td><td>${F.num(d.per_share, 4)}</td><td>${F.money(d.amount, 2)}</td></tr>`).join('')}</tbody></table>` : '<p class="mut">No dividends received yet.</p>';
@@ -1588,6 +1497,7 @@
     el.innerHTML = `<div class="grid g-main"><div class="card method">
       <h3 style="margin-top:0">Data</h3>
       <ul><li><b>Trading 212</b> (account ${esc(m.account_id || '')}): positions, cash, P/L, orders, transactions and dividends via the public API.</li>
+      ${(D.brokers || []).some(b => b.name === 'Saxo') ? '<li><b>Saxo Bank</b>: positions, cash and transactions via Saxo OpenAPI, read-only. The same listing at both brokers counts as one holding. Saxo joins the performance history only when its transactions add up to its positions and cash. The Savings page covers Trading 212 only.</li>' : ''}
       <li><b>Yahoo Finance</b>: daily prices for every instrument and benchmark, converted to ${esc(m.base)}. Prices to ${F.date(m.price_date)}. One-day spikes that fully revert the next day are removed as bad ticks.</li>
       <li><b>Kenneth French data library</b>: ${esc(m.factor_region)} Fama-French 5 factors and momentum (daily, compounded to weekly).</li>
       <li><b>Damodaran (NYU Stern)</b>: country risk premiums, default spreads, Moody's ratings (updated ${F.date(m.crp_updated)}).</li></ul>
@@ -1624,7 +1534,7 @@
   function openHolding(sym) {
     const h = holdingBySym(sym) || D.holdings.find(x => x.ticker === sym); if (!h) return;
     const t = T();
-    const body = $('#drawer-body');
+    const body = $('#drawer-body'); purge(body);
     const trades = D.activity.trades.filter(x => x.ticker === h.ticker);
     const ctry = Object.entries(h.countries || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
     const sect = Object.entries(h.sectors || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
@@ -1636,7 +1546,7 @@
       <div class="gap"></div>
       <div class="kpis">
         ${kpi('Value', F.money(h.value), `${F.pct(h.weight)} of holdings`, '', 'sm')}
-        ${kpi('Unrealised P/L', F.money(h.pnl, 0, true), F.pct(h.pnl_pct, 1, true) + ' on cost', tone(h.pnl), 'sm')}
+        ${kpi('Unrealised P/L', F.money(h.pnl, 0, true), F.pct(h.pnl_pct, 1, true) + ' on cost', toneM(h.pnl), 'sm')}
         ${kpi('Latest session', F.pct(h.day_ret, 2, true), F.money(h.day_pl, 0, true), tone(h.day_ret), 'sm')}
       </div>
       <div class="gap"></div>
@@ -1644,9 +1554,10 @@
       <div class="gap"></div>
       <div class="grid g2">
         ${card('Position', `<div class="kv">
-          <div>Quantity</div><div>${F.qty(h.quantity)}${h.qty_in_pies ? ` <span class="tk">(${F.qty(h.qty_in_pies)} in pies)</span>` : ''}</div>
+          <div>Quantity</div><div>${F.qty(h.quantity)}${h.qty_in_pies ? ` <span class="tk">(${F.qty(h.qty_in_pies)} in pies)</span>` : ''}</div>${Object.keys(h.brokers || {}).length > 1 ? Object.entries(h.brokers).map(([n, b]) => `
+          <div>At ${esc(n)}</div><div>${F.qty(b.quantity)} · ${F.money(b.value)}</div>`).join('') : ''}
           <div>Average price</div><div>${F.num(h.avg_price, 2)} ${esc(h.currency)}</div><div>Current price</div><div>${F.num(h.current_price, 2)} ${esc(h.currency)}</div>
-          <div>Cost</div><div>${F.money(h.cost)}</div><div>Realised P/L</div><div class="${tone(h.realised)}">${F.money(h.realised, 2, true)}</div>
+          <div>Cost</div><div>${F.money(h.cost)}</div><div>Realised P/L</div><div class="${toneM(h.realised)}">${F.money(h.realised, 2, true)}</div>
           <div>Trades</div><div>${h.trades ?? '–'}</div><div>First bought</div><div>${F.date(h.first_buy || h.opened)}</div></div>`)}
         ${card('Return and risk', `<div class="kv">
           <div>1 month</div><div class="${tone(h.ret_1m)}">${F.pct(h.ret_1m, 1, true)}</div><div>Year to date</div><div class="${tone(h.ret_ytd)}">${F.pct(h.ret_ytd, 1, true)}</div>
@@ -1661,13 +1572,15 @@
         ${card('Sectors', miniBars(sect, 1))}
       </div>
       ${trades.length ? `<div class="gap"></div>${card(`Trades (${trades.length})`, `<div class="tbl-wrap"><table><thead><tr><th class="l">Date</th><th class="l">Side</th><th>Qty</th><th>Price</th><th>Value</th></tr></thead><tbody>${trades.slice(0, 40).map(x => `<tr><td class="l">${F.date(x.date)}</td><td class="l"><span class="pill ${x.side === 'BUY' ? 'buy' : 'sell'}">${x.side === 'BUY' ? 'Buy' : 'Sell'}</span></td><td>${F.qty(x.qty)}</td><td>${F.num(x.price, 2)}</td><td>${F.money(x.value, 2)}</td></tr>`).join('')}</tbody></table></div>`)}` : ''}`;
-    $('#drawer').classList.add('open'); $('#drawer').setAttribute('aria-hidden', 'false'); $('#scrim').hidden = false;
+    const dr = $('#drawer'); if (!dr.classList.contains('open')) drawerFrom = document.activeElement;
+    dr.classList.add('open'); dr.inert = false; dr.setAttribute('aria-hidden', 'false'); dr.dataset.sym = h.symbol || h.ticker; dr.scrollTop = 0; $('#scrim').hidden = false; tipHide();
+    if (!dr.contains(document.activeElement)) dr.focus({ preventScroll: true });
     $('#d-ask', body).addEventListener('click', () => {
       closeDrawer();
       agAsk(`Deep-dive my holding ${h.name} (${h.symbol || h.ticker}): fundamentals and quant combined. Is the thesis still intact? Should I hold, top up or trim it, and why? Respect my principles (momentum-neutral, my rebalancing targets, cash buffer).`);
     });
     requestAnimationFrame(() => {
-      const pr = D.prices; const cl = pr.close[h.symbol];
+      if (!$('#d-price')) return; const pr = D.prices; const cl = pr.close[h.symbol];
       if (cl) {
         const traces = [{ x: pr.dates, y: cl, name: 'Close', line: { color: t.s[0], width: 1.8 }, hovertemplate: '%{x|%d %b %Y}: %{y:,.2f}<extra></extra>' }];
         const lastClose = cl.filter(ok).slice(-1)[0];
@@ -1688,38 +1601,103 @@
       }
     });
   }
-  function closeDrawer() { const d = $('#drawer'); d.classList.remove('open'); d.setAttribute('aria-hidden', 'true'); $('#scrim').hidden = true; purge(d); }
-
-  // ------------------------------------------------------------------ app shell
-  const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod };
-  function render() {
-    if (!D) return;
-    $$('.tab').forEach(s => s.classList.toggle('active', s.dataset.tab === S.tab));
-    $$('#tabs a').forEach(a => { a.classList.toggle('active', a.dataset.tab === S.tab); a.toggleAttribute('aria-current', a.dataset.tab === S.tab); });
-    moveTabIndicator();
-    const el = $(`.tab[data-tab="${S.tab}"]`);
-    const y = window.scrollY;
-    purge(el);
-    try { RENDER[S.tab](el); } catch (e) { console.error(e); el.innerHTML = card('Something went wrong', `<pre class="mut" style="white-space:pre-wrap">${esc(e.stack || e)}</pre>`); }
-    window.scrollTo(0, y);
+  let drawerFrom = null;
+  function closeDrawer() { const d = $('#drawer'); if (!d.classList.contains('open')) return; d.classList.remove('open'); d.inert = true; d.setAttribute('aria-hidden', 'true'); $('#scrim').hidden = true; purge(d); if (drawerFrom && drawerFrom.isConnected) drawerFrom.focus({ preventScroll: true }); }
+  function stepHolding(k) { // walk through your holdings from large to small
+    const L = [...D.holdings].sort((x, y) => y.value - x.value).map(h => h.symbol || h.ticker); const i = L.indexOf($('#drawer').dataset.sym); if (i >= 0) openHolding(L[(i + k + L.length) % L.length]);
   }
 
-  function moveTabIndicator() {
-    const a = $(`#tabs a[data-tab="${S.tab}"]`), ind = $('#tab-ind'); if (!a || !ind) return;
-    ind.style.width = a.offsetWidth + 'px'; ind.style.height = a.offsetHeight + 'px';
-    ind.style.transform = `translate(${a.offsetLeft}px, ${a.offsetTop}px)`;
-    const nav = $('#tabs'); if (nav.scrollWidth > nav.clientWidth) a.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: REDUCED ? 'auto' : 'smooth' });
+  // ------------------------------------------------------------------ app shell
+  const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades };
+  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]];
+  const NAV_IC = { // 20px line icons
+    overview: 'M3 10.5 10 4l7 6.5M5 9v7h10V9', trades: 'M4 7h11l-3-3M16 13H5l3 3', holdings: 'M3 4h8v6H3zM13 4h4v6h-4zM3 12h5v4H3zM10 12h7v4h-7z', performance: 'M3 15l4.5-5 3.5 3 6-8M13 5h4v4',
+    countries: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14', risk: 'M10 3l7 13H3zM10 8v4M10 14v.1', factors: 'M4 4v12M10 4v12M16 4v12M2.5 8h3M8.500 12h3M14.500 7h3', quant: 'M3 16c4 0 4-11 7-11s3 11 7 11',
+    savings: 'M3 8h14v8H3zM3 8l10-4v4M13.500 12h.1', activity: 'M3 10h3l2-5 4 10 2-5h3', agent: 'M4 4h12v9H9l-4 3v-3H4zM8 8.500h.1M12 8.500h.1', ideas: 'M7 13a5 5 0 1 1 6 0v1.500H7zM8 17h4', method: 'M5 3h10v14H5zM8 7h4M8 10h4', more: 'M4 10h.1M10 10h.1M16 10h.1' };
+  const navIcon = k => `<svg class="ni" viewBox="0 0 20 20" aria-hidden="true"><path d="${NAV_IC[k]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+  const pageKey = k => { const i = Object.keys(RENDER).indexOf(k); return k === 'trades' ? 'P' : i < 10 ? String((i + 1) % 10) : ''; };
+  const DOCK = ['overview', 'trades', 'holdings', 'agent'];
+  function buildShell() {
+    $('#pages').innerHTML = Object.keys(RENDER).map(k => `<section class="tab" data-tab="${k}" aria-label="${TAB_LABELS[k]}"></section>`).join('');
+    $('#nav-tabs').innerHTML = `<i class="nav-thumb" aria-hidden="true"></i>` + NAV.map(([g, ks]) => `<div class="ng" role="group" aria-label="${g || 'Start'}">${ks.map(k => `<a href="#${k}" data-tab="${k}" title="${TAB_HINTS[k]}${pageKey(k) ? ` (${pageKey(k)})` : ''}">${TAB_LABELS[k]}<em data-badge="${k}" hidden></em></a>`).join('')}</div>`).join('');
+    new ResizeObserver(moveThumb).observe($('#nav-tabs')); scrollMark();
+    $('#dock').innerHTML = DOCK.map(k => `<a href="#${k}" data-tab="${k}">${navIcon(k)}<span>${TAB_LABELS[k]}</span><em data-badge="${k}" hidden></em></a>`).join('') + `<button id="dock-more" aria-haspopup="dialog">${navIcon('more')}<span>More</span></button>`;
+    $('#dock-more').addEventListener('click', openMore);
+    // go straight to what you are about to open: prepare the chart library on the first sign of navigation
+    $('#tabs').addEventListener('pointerover', () => { loadPlotly().catch(() => {}); }, { once: true });
+  }
+  // the yellow marker slides to the page you are on
+  function moveThumb() {
+    const a = $('#nav-tabs a.active'), t = $('.nav-thumb'); if (!a || !a.offsetWidth) return;
+    Object.assign(t.style, { width: a.offsetWidth + 'px', height: a.offsetHeight + 'px', transform: `translate(${a.offsetLeft}px, ${a.offsetTop}px)` });
+    if (!t.classList.contains('on')) requestAnimationFrame(() => t.classList.add('on')); // no slide the first time
+  }
+
+  // the R in the corner: its ring shows how far down the page you are, a click brings you back up
+  function scrollMark() {
+    const b = $('#to-top'), ring = $('.r-on', b); let due = false;
+    const upd = () => { due = false; const max = document.documentElement.scrollHeight - innerHeight; const show = scrollY > 420 && max > 600; b.classList.toggle('show', show); b.tabIndex = show ? 0 : -1; ring.style.strokeDashoffset = 1 - Math.min(1, scrollY / (max || 1)); };
+    addEventListener('scroll', () => { if (!due) { due = true; requestAnimationFrame(upd); } }, { passive: true });
+    b.addEventListener('click', () => { window.scrollTo({ top: 0, behavior: REDUCED ? 'auto' : 'smooth' }); $('#main').focus({ preventScroll: true }); });
+  }
+  const loaderMark = () => `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path class="m-stem" d="M4 4h6v24H4z"/><path class="m-bowl" d="M12.4 6.5h4.4a5.2 5.2 0 0 1 0 10.4h-4.4" pathLength="1"/><path class="m-leg" d="M12.4 21.8h6.8l6.3 6.2h-7.3z"/></svg>`;
+  const loadFailed = t => { $('#empty').classList.add('stop'); $('#empty-text').textContent = t; };
+
+  function navBadges() {
+    const n = D ? todo().items.length : 0;
+    $$('[data-badge="trades"]').forEach(b => { b.hidden = !n; b.textContent = n; b.title = `${n} to do`; }); moveThumb();
+  }
+
+  // A page is drawn once and kept. It is drawn again only when its data, settings or theme changed since.
+  let dataVer = 0; const drawn = {}; const scrolls = {}; let turn = 0;
+  const darkNow = () => (S.theme === 'auto' ? window.matchMedia('(prefers-color-scheme: dark)').matches : S.theme === 'dark');
+  const pageSig = () => JSON.stringify([dataVer, darkNow(), { ...S, tab: 0, auto: 0, privacy: 0 }]);
+  const ALWAYS = new Set(['agent', 'ideas']); // these follow the research agent, which changes outside the settings
+  function markNav() {
+    $$('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === S.tab));
+    $$('#nav-tabs a, #dock a').forEach(a => { const on = a.dataset.tab === S.tab; a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+    $('#dock-more').classList.toggle('active', !DOCK.includes(S.tab));
+    $('#page-title').textContent = TAB_LABELS[S.tab]; document.title = `${TAB_LABELS[S.tab]} · Rusch-Fund`; moveThumb();
+  }
+  function goTo(tab) {
+    if (!RENDER[tab]) return; const same = tab === S.tab; scrolls[S.tab] = window.scrollY; S.tab = tab; tipHide(); if (!D) { markNav(); return; }
+    const el = $(`.tab[data-tab="${tab}"]`); const kept = !ALWAYS.has(tab) && drawn[tab] && drawn[tab].sig === pageSig();
+    if (kept) { markNav(); if (drawn[tab].w !== innerWidth) { drawn[tab].w = innerWidth; $$('.js-plotly-plot', el).forEach(p => Plotly.Plots.resize(p)); } }
+    else { together = false; render(); if (!REDUCED) { el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); } }
+    if (!same) window.scrollTo(0, kept ? scrolls[tab] || 0 : 0);
+  }
+  function render() {
+    if (!D) return; markNav();
+    const tab = S.tab; const el = $(`.tab[data-tab="${tab}"]`); const my = ++turn;
+    if (tab === 'quant') { // the maths runs in the background; keep the old view (dimmed) or a placeholder until it is there
+      const wait = quantPending(S.qView);
+      if (wait) {
+        const body = $('#qbody', el);
+        if (body && el.dataset.qv === S.qView) body.classList.add('busy'); else { purge(el); el.innerHTML = quantNav() + '<div id="qbody"><div class="sk loader">' + loaderMark() + '<div role="status">Working out the numbers…</div></div><div class="sk-row"><div class="sk"></div><div class="sk"></div></div></div>'; bindQuantNav(el); el.dataset.qv = ''; }
+        wait.then(() => { if (my === turn && S.tab === 'quant') render(); }); return;
+      }
+      el.dataset.qv = S.qView;
+    }
+    const y = window.scrollY; const redraw = !!drawn[tab]; if (redraw) { el.style.minHeight = el.offsetHeight + 'px'; together = true; }
+    purge(el);
+    try { RENDER[tab](el); } catch (e) { console.error(e); el.innerHTML = card('Something went wrong', `<pre class="mut" style="white-space:pre-wrap">${esc(e.stack || e)}</pre>`); }
+    drawn[tab] = { sig: pageSig(), w: innerWidth };
+    $$('.seg', el).forEach(slideThumb);
+    if (redraw) { window.scrollTo(0, y); requestAnimationFrame(() => { el.style.minHeight = ''; }); }
   }
 
   function setStatus() {
     if (!D) return;
     const m = D.meta;
-    $('#status-line').textContent = `${m.demo ? 'Demo, ' : ''}${m.base} account, prices to ${F.date(m.price_date)}, updated ${F.ago(m.generated)}`;
+    const old = Date.now() - new Date(m.generated).getTime() > 6 * 36e5; const sl = $('#status-line'); sl.className = 'fresh' + (old ? ' old' : ''); sl.textContent = `${m.demo ? 'Demo, ' : ''}prices to ${F.date(m.price_date)}, updated ${F.ago(m.generated)}`;
     const banner = $('#banner');
     const msgs = [];
     if (m.demo) msgs.push('Demo mode: sample portfolio, not your Trading 212 account.');
     if (!LIVE) msgs.push('Snapshot from ' + new Date(m.generated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Run “python -m portfolio_dashboard serve” for live data.');
-    banner.hidden = !msgs.length; banner.innerHTML = msgs.map(x => `<div>${esc(x)}</div>`).join('');
+    const sx = (D.brokers || []).find(b => b.name === 'Saxo' && b.status !== 'ok');
+    const sxMsg = sx ? `<div>${sx.status === 'saved' ? `Your Saxo sign-in has lapsed. Showing its positions of ${F.date(sx.as_of)} at current prices.` : 'Saxo is not connected, so it is missing from these numbers.'}${LIVE ? ' <button class="btn ghost" id="saxo-login">Sign in to Saxo</button>' : ''}</div>` : '';
+    banner.hidden = !msgs.length && !sxMsg; banner.innerHTML = msgs.map(x => `<div>${esc(x)}</div>`).join('') + sxMsg;
+    const sb = $('#saxo-login'); if (sb) sb.addEventListener('click', saxoLogin);
   }
 
   function populateBench() {
@@ -1729,11 +1707,13 @@
     sel.innerHTML = D.meta.benchmarks.map(b => `<option ${b === S.bench ? 'selected' : ''}>${esc(b)}</option>`).join('');
   }
 
-  function setData(data) {
-    D = data; CCY = D.meta.base || 'EUR'; quantReset();
-    populateBench(); setStatus();
+  function setData(data, text) {
+    D = data; CCY = D.meta.base || 'EUR'; dataVer++; planMemo = null; quantReset();
+    populateBench(); setStatus(); navBadges();
     $('#empty').hidden = true;
     render();
+    // once the page stands: load the chart library and warm up the Quant section
+    const later = window.requestIdleCallback || (f => setTimeout(f, 200)); later(() => { loadPlotly().catch(() => {}); quantBoot(text || JSON.stringify(data)); });
   }
 
   let toastTimer = null;
@@ -1746,7 +1726,7 @@
   let refreshing = false;
   function setRefreshing(on, label) {
     refreshing = on;
-    const b = $('#refresh-btn'); b.disabled = on; b.classList.toggle('spin', on);
+    const b = $('#refresh-btn'); b.disabled = on; b.classList.toggle('spin', on); $('#mark').classList.toggle('busy', on);
     $('#refresh-label').textContent = on ? (label || 'Refreshing…') : 'Refresh';
     $('#progress').classList.toggle('on', on);
   }
@@ -1758,12 +1738,31 @@
       return st;
     }
   }
+  const early = k => { const p = window[k]; window[k] = null; return p; }; // requests the page started before this script ran
   async function loadReport() {
-    const r = await fetch('/api/report', { cache: 'no-store' });
+    const plan = (early('__PLAN__') || fetch('/api/plan', { cache: 'no-store' })).then(r => r.json()).catch(() => null);
+    const r = await (early('__REPORT__') || fetch('/api/report', { cache: 'no-store' }));
     if (r.status !== 200) return false;
-    const data = await r.json();
-    try { const p = await (await fetch('/api/plan', { cache: 'no-store' })).json(); data.plan = p.plan; data.changes = p.changes; } catch (e) { /* keep the plan from the report */ }
-    planMemo = null; setData(data); return true;
+    const text = await r.text(); const data = JSON.parse(text);
+    const p = await plan; if (p) { data.plan = p.plan; data.changes = p.changes; } // else keep the plan from the report
+    setData(data, text); return true;
+  }
+  async function saxoLogin() {
+    const b = $('#saxo-login'); if (b) b.disabled = true;
+    try {
+      const r = await fetch('/api/saxo/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: '{}' });
+      if (!r.ok) throw new Error((await r.json()).error);
+      toast('Sign in on the Saxo page that just opened.');
+      for (;;) {
+        const st = await (await fetch('/api/status', { cache: 'no-store' })).json();
+        if (st.saxo_error) throw new Error(st.saxo_error);
+        if (!st.saxo_login) break;
+        await sleep(1000);
+      }
+      const st = await pollUntilDone(); setRefreshing(false);
+      if (st.error) throw new Error(st.error);
+      await loadReport(); toast('Saxo is connected.');
+    } catch (e) { setRefreshing(false); toast('Saxo: ' + e.message, true); if (b) b.disabled = false; }
   }
   async function refresh(silent = false) {
     if (!LIVE) { window.open('http://127.0.0.1:8050/', '_blank'); toast('Opening the live dashboard. Run “python -m portfolio_dashboard serve” if it does not load.'); return; }
@@ -1792,6 +1791,7 @@
   };
   function applyTheme() {
     const r = document.documentElement;
+    themeReset();
     if (S.theme === 'auto') r.removeAttribute('data-theme'); else r.setAttribute('data-theme', S.theme);
     $('#theme-btn').innerHTML = ICON[S.theme];
     $('#theme-btn').title = `Theme: ${S.theme} (T to switch)`;
@@ -1800,21 +1800,41 @@
   function applyPrivacy() {
     document.body.classList.toggle('privacy', S.privacy);
     const b = $('#privacy-btn'); b.innerHTML = S.privacy ? ICON.eyeOff : ICON.eye; b.classList.toggle('on', S.privacy);
-    b.setAttribute('aria-pressed', String(S.privacy)); b.title = S.privacy ? 'Show amounts (H)' : 'Blur amounts (H)';
+    watchAmounts(); b.setAttribute('aria-pressed', String(S.privacy)); b.title = S.privacy ? 'Show amounts (H)' : 'Blur amounts (H)';
+  }
+  // amounts inside running text get their own span, so blur mode hides them too; the observer covers whatever is drawn later
+  const AMOUNT = /[−+\-~≈]?\s?(?:€|EUR\s?|\$)\s?[−\-]?\d[\d.,]*\s?[kKmM]?|\b\d[\d.,]*\s?(?:€|EUR\b)/g;
+  let pvObs = null;
+  function hideAmounts(root) {
+    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT); const hits = [];
+    while (walk.nextNode()) { const n = walk.currentNode; AMOUNT.lastIndex = 0; if (AMOUNT.test(n.data)) hits.push(n); }
+    hits.forEach(n => {
+      const e = n.parentElement; if (!e || e.closest('.pv, script, style, textarea, select')) return;
+      if (e.namespaceURI !== 'http://www.w3.org/1999/xhtml') { e.classList.add('pv'); return; }
+      const f = document.createDocumentFragment(); let at = 0;
+      n.data.replace(AMOUNT, (m, i) => { f.append(n.data.slice(at, i)); const s = document.createElement('span'); s.className = 'pv'; s.textContent = m; f.append(s); at = i + m.length; });
+      f.append(n.data.slice(at)); n.replaceWith(f);
+    });
+  }
+  function watchAmounts() {
+    if (!S.privacy) { if (pvObs) pvObs.disconnect(); pvObs = null; return; }
+    hideAmounts(document.body); if (pvObs) return;
+    pvObs = new MutationObserver(ms => ms.forEach(m => { if (m.type === 'characterData') { if (m.target.parentElement) hideAmounts(m.target.parentElement); } else m.addedNodes.forEach(n => { if (n.nodeType === 1) hideAmounts(n); else if (n.nodeType === 3 && n.parentElement) hideAmounts(n.parentElement); }); }));
+    pvObs.observe(document.body, { childList: true, subtree: true, characterData: true });
   }
   function togglePrivacy() { S.privacy = !S.privacy; store.set('privacy', S.privacy); applyPrivacy(); }
 
   // command palette & shortcut help ---------------------------------------------
-  const TAB_LABELS = { overview: 'Overview', holdings: 'Holdings', performance: 'Performance', risk: 'Risk', factors: 'Factors', quant: 'Quant', agent: 'Agent', countries: 'Countries', savings: 'Savings', activity: 'Activity', ideas: 'Ideas', method: 'Method' };
-  const TAB_HINTS = { overview: 'Account value, insights, today’s moves', holdings: 'Every position, weights and P/L', performance: 'Returns against the benchmark', risk: 'Volatility, drawdowns, stress tests', factors: 'Fama-French factor loadings', quant: 'Next trades, risk models, optimiser, projection', agent: 'Research agent with memory (Claude)', countries: 'Look-through country and currency exposure', savings: 'Deposits, spending and net saving', activity: 'Orders, dividends and transfers', ideas: 'Suggestions and the portfolio lab', method: 'How every number is calculated' };
+  const TAB_LABELS = { overview: 'Overview', holdings: 'Holdings', performance: 'Performance', risk: 'Risk', factors: 'Factors', quant: 'Quant', agent: 'Agent', countries: 'Countries', savings: 'Savings', activity: 'Activity', ideas: 'Ideas', method: 'Method', trades: 'Trades' };
+  const TAB_HINTS = { overview: 'Account value, what to do next, today’s moves', holdings: 'Every position, weights and P/L', performance: 'Returns against the benchmark', risk: 'Volatility, drawdowns, stress tests', factors: 'Fama-French factor loadings', quant: 'Next trades, risk models, optimiser, projection', agent: 'Research agent with memory (Claude)', countries: 'Look-through country and currency exposure', savings: 'Deposits, spending and net saving', activity: 'Orders, dividends and transfers', ideas: 'Suggestions and the portfolio lab', method: 'How every number is calculated', trades: 'This month’s orders and the plan after it' };
   function closeModal() { const r = $('#modal-root'); if (r.firstChild) { r.innerHTML = ''; if (lastFocus) lastFocus.focus(); return true; } return false; }
   let lastFocus = null;
   function openPalette(prefill = '') {
     if (!D) return;
     lastFocus = document.activeElement;
     const items = [
-      ...Object.keys(RENDER).map((k, i) => ({ group: 'Pages', label: TAB_LABELS[k], sub: TAB_HINTS[k], ic: i < 10 ? String((i + 1) % 10) : '·', key: i < 10 ? String((i + 1) % 10) : '', run: () => { location.hash = k; } })),
-      ...[...D.holdings].sort((x, y) => y.value - x.value).map(h => ({ group: 'Holdings', label: h.name || h.short, sub: `${h.ticker}, ${F.money(h.value)}, ${F.pct(h.weight)} of holdings, ${F.pct(h.pnl_pct, 1, true)} on cost`, ic: String(h.ticker || h.symbol || '?').replace(/[a-z]?_EQ$/, '').slice(0, 4), run: () => openHolding(h.symbol) })),
+      ...NAV.flatMap(x => x[1]).map(k => ({ group: 'Pages', label: TAB_LABELS[k], sub: TAB_HINTS[k], svg: navIcon(k), key: pageKey(k), run: () => { location.hash = k; } })),
+      ...[...D.holdings].sort((x, y) => y.value - x.value).map(h => ({ group: 'Holdings', label: fullName(h), sub: `${h.ticker}, ${F.money(h.value)}, ${F.pct(h.weight)} of holdings, ${F.pct(h.pnl_pct, 1, true)} on cost`, ic: String(h.ticker || h.symbol || '?').replace(/[a-z]?_EQ$/, '').slice(0, 4), run: () => openHolding(h.symbol) })),
       { group: 'Agent', label: 'Open the research agent', sub: 'Research with memory, fundamentals and quant combined', ic: 'AI', key: 'A', run: () => { location.hash = 'agent'; } },
       { group: 'Agent', label: 'Ask for this month’s trade ideas', sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(AG_PROMPTS[0][1]) },
       { group: 'Actions', label: S.privacy ? 'Show amounts' : 'Blur amounts', sub: 'Hide euro figures for screen sharing', ic: '◌', key: 'H', run: togglePrivacy },
@@ -1837,7 +1857,7 @@
       const qq = q.value.trim(); if (qq.length >= 3) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
       sel = Math.min(sel, Math.max(shown.length - 1, 0));
       let g = null;
-      list.innerHTML = shown.length ? shown.map((it, i) => `${it.group !== g ? `<div class="palette-group">${esc((g = it.group))}</div>` : ''}<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="pi-ic">${esc(it.ic)}</span><span style="min-width:0"><div>${esc(it.label)}</div><div class="pi-sub">${esc(it.sub)}</div></span>${it.key ? `<kbd>${esc(it.key)}</kbd>` : ''}</div>`).join('')
+      list.innerHTML = shown.length ? shown.map((it, i) => `${it.group !== g ? `<div class="palette-group">${esc((g = it.group))}</div>` : ''}<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="pi-ic">${it.svg || esc(it.ic)}</span><span style="min-width:0"><div>${esc(it.label)}</div><div class="pi-sub">${esc(it.sub)}</div></span>${it.key ? `<kbd>${esc(it.key)}</kbd>` : ''}</div>`).join('')
         : `<div class="palette-empty">Nothing matches “${esc(q.value)}”. Try a ticker, a fund name or a page.</div>`;
       const s = list.querySelector('.sel'); if (s) s.scrollIntoView({ block: 'nearest' });
     };
@@ -1853,9 +1873,18 @@
     $('#pal-scrim').addEventListener('mousedown', e => { if (e.target.id === 'pal-scrim') closeModal(); });
     draw(); q.focus();
   }
+  function openMore() { // phone: every page and the settings that do not fit in the top bar
+    lastFocus = document.activeElement; const act = [['bench', `Compare with: ${S.bench}`], ['theme', `Theme: ${S.theme}`], ['auto', `Auto refresh: ${S.auto ? 'every 15 min' : 'off'}`]];
+    $('#modal-root').innerHTML = `<div class="modal-scrim sheet-scrim" id="more-scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="All pages" tabindex="-1">${NAV.slice(1).map(([g, ks]) => `<div class="ng-t">${g}</div><div class="sheet-g">${ks.map(k => `<a href="#${k}" class="${k === S.tab ? 'active' : ''}">${navIcon(k)}<span>${TAB_LABELS[k]}</span></a>`).join('')}</div>`).join('')}<div class="ng-t">Settings</div><div class="sheet-s">${act.map(([k, l]) => `<button class="btn" data-act="${k}">${esc(l)}</button>`).join('')}</div></div></div>`;
+    $('#more-scrim').addEventListener('click', e => {
+      const b = e.target.closest('[data-act]'); if (e.target.id === 'more-scrim' || e.target.closest('a')) { closeModal(); return; } if (!b) return;
+      if (b.dataset.act === 'bench') { closeModal(); openPalette('compare with'); return; } if (b.dataset.act === 'theme') cycleTheme(); else $('#auto-btn').click(); closeModal();
+    });
+    $('.sheet').focus();
+  }
   function openHelp() {
     lastFocus = document.activeElement;
-    const rows = [[['Ctrl', 'K'], 'Search holdings, pages and actions'], [['/'], 'Search as well'], [['1'], 'to', ['0'], 'Jump to a page'], [['R'], 'Refresh data'], [['H'], 'Blur or show amounts'], [['T'], 'Switch theme'], [['A'], 'Ask the research agent'], [['Esc'], 'Close panels'], [['?'], 'This list']];
+    const rows = [[['Ctrl', 'K'], 'Search holdings, pages and actions'], [['/'], 'Search as well'], [['1'], 'to', ['0'], 'Jump to a page'], [['P'], 'Trades: this month’s plan'], [['R'], 'Refresh data'], [['H'], 'Blur or show amounts'], [['T'], 'Switch theme'], [['A'], 'Ask the research agent'], [['←', '→'], 'Walk through holdings, or through time on the chart'], [['Esc'], 'Close panels'], [['?'], 'This list']];
     $('#modal-root').innerHTML = `<div class="modal-scrim" id="help-scrim"><div class="help" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabindex="-1">
       <h3>Keyboard shortcuts</h3>
       <div class="help-grid">${rows.map(r => r.length === 4 ? `<div><kbd>${r[0][0]}</kbd>–<kbd>${r[2][0]}</kbd></div><div>${r[3]}</div>` : `<div>${r[0].map(k => `<kbd>${k}</kbd>`).join('')}</div><div>${r[1]}</div>`).join('')}</div>
@@ -1865,7 +1894,7 @@
   }
   let autoTimer = null;
   function applyAuto() {
-    const b = $('#auto-btn'); b.classList.toggle('on', S.auto); b.textContent = S.auto ? 'Auto 15m' : 'Auto';
+    const b = $('#auto-btn'); b.classList.toggle('on', S.auto); b.setAttribute('aria-pressed', String(S.auto)); b.textContent = S.auto ? 'Every 15m' : 'Auto';
     clearInterval(autoTimer);
     if (S.auto && LIVE) autoTimer = setInterval(() => { if (document.visibilityState === 'visible') refresh(true); }, 15 * 60 * 1000);
   }
@@ -1875,25 +1904,28 @@
     // Plotly finishes auto-margin layout asynchronously; when a chart is replaced mid-layout (quick setting changes)
     // that pending step rejects harmlessly. Swallow only that known message.
     window.addEventListener('unhandledrejection', e => { if (/_redrawFromAutoMarginCount/.test(String(e.reason && e.reason.message))) e.preventDefault(); });
-    const hash = location.hash.slice(1); if (RENDER[hash]) S.tab = hash;
-    window.addEventListener('hashchange', () => { const h = location.hash.slice(1); if (RENDER[h]) { S.tab = h; render(); } });
+    buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    const hash = location.hash.slice(1); if (RENDER[hash]) S.tab = hash; markNav();
+    window.addEventListener('hashchange', () => goTo(location.hash.slice(1)));
+    $('#skip').addEventListener('click', e => { e.preventDefault(); $('#main').focus(); });
     $('#bench-select').addEventListener('change', e => { S.bench = e.target.value; store.set('bench', S.bench); render(); });
     $('#refresh-btn').addEventListener('click', () => refresh());
     $('#theme-btn').addEventListener('click', cycleTheme);
     $('#privacy-btn').addEventListener('click', togglePrivacy);
     $('#search-btn').addEventListener('click', () => openPalette());
     if (/Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent)) $('#kbd-k').textContent = '⌘ K';
-    window.addEventListener('resize', () => moveTabIndicator());
-    if (document.fonts && document.fonts.ready) { document.fonts.ready.then(() => moveTabIndicator()); document.fonts.addEventListener?.('loadingdone', () => moveTabIndicator()); }
-    if (window.ResizeObserver) new ResizeObserver(() => moveTabIndicator()).observe($('#tabs'));
+    let rz = 0; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { const el = $('.tab.active'); if (el) $$('.seg', el).forEach(slideThumb); }, 120); });
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { const el = $('.tab.active'); if (el) $$('.seg', el).forEach(slideThumb); });
     $('#auto-btn').addEventListener('click', () => { if (!LIVE) { toast('Auto refresh works in the live dashboard (python -m portfolio_dashboard serve).'); return; } S.auto = !S.auto; store.set('auto', S.auto); applyAuto(); toast(S.auto ? 'Auto refresh every 15 minutes' : 'Auto refresh off'); });
-    $('#drawer-close').addEventListener('click', closeDrawer); $('#scrim').addEventListener('click', closeDrawer);
+    $('#drawer-prev').addEventListener('click', () => stepHolding(-1)); $('#drawer-next').addEventListener('click', () => stepHolding(1)); $('#drawer-close').addEventListener('click', closeDrawer); $('#scrim').addEventListener('click', closeDrawer);
     document.addEventListener('keydown', e => {
       if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); if (!closeModal()) openPalette(); return; }
       if (e.key === 'Escape') { if (!closeModal()) closeDrawer(); return; }
       if ($('#modal-root').firstChild) return;
       if (e.target.matches?.('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ($('#drawer').classList.contains('open') && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) { e.preventDefault(); stepHolding(e.key === 'ArrowLeft' ? -1 : 1); return; }
       if (e.key === '/') { e.preventDefault(); openPalette(); return; }
+      if (e.key === 'p' || e.key === 'P') location.hash = 'trades';
       if (e.key === '?') { openHelp(); return; }
       if (e.key === 'r' || e.key === 'R') refresh();
       if (e.key === 'h' || e.key === 'H') togglePrivacy();
@@ -1901,23 +1933,25 @@
       if (e.key === 'a' || e.key === 'A') { e.preventDefault(); location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); }
       const n = +e.key; if (e.key >= '0' && e.key <= '9') location.hash = Object.keys(RENDER)[n === 0 ? 9 : n - 1];
     });
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (S.theme === 'auto') render(); });
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { themeReset(); if (S.theme === 'auto') render(); });
     setInterval(setStatus, 30000);
     applyTheme(); applyAuto(); applyPrivacy(); agentInit();
 
     const embedded = JSON.parse($('#report-data').textContent || 'null');
-    if (embedded) { setData(embedded); return; }
-    if (!LIVE) { $('#empty').hidden = false; $('#empty-text').textContent = 'No data in this file.'; return; }
+    if (embedded) { setData(embedded, $('#report-data').textContent); return; }
+    if (!LIVE) { $('#empty').hidden = false; loadFailed('No data in this file.'); return; }
     $('#empty').hidden = false;
     (async () => {
       try {
-        const st = await pollUntilDone(); setRefreshing(false);
-        if (!(await loadReport())) {
-          if (st.error) { $('#empty-text').textContent = 'Refresh failed: ' + st.error; return; }
+        // show the saved report at once; if a rebuild is running (first start of the day), swap in the new one when it is ready
+        const shown = await loadReport(); let st = await (await fetch('/api/status', { cache: 'no-store' })).json();
+        if (st.running) { st = await pollUntilDone(); setRefreshing(false); if (!st.error && await loadReport()) return; if (shown && st.error) toast('Refresh failed: ' + st.error, true); }
+        if (!shown) {
+          if (st.error) { loadFailed('Refresh failed: ' + st.error); return; }
           await refresh(true);
         }
-      } catch (e) { $('#empty-text').textContent = 'Could not reach the dashboard server.'; }
+      } catch (e) { setRefreshing(false); loadFailed('Could not reach the dashboard server.'); }
     })();
   }
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+  if (IN_WORKER) workerMain(); else if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 })();
