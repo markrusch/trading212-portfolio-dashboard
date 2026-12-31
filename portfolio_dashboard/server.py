@@ -18,7 +18,7 @@ from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .config import OUTPUT_DIR, ROOT, load_settings, report_file, set_demo
+from .config import DATA_DIR, OUTPUT_DIR, ROOT, load_settings, report_file, set_demo
 from .payload import build_payload, payload_json, render_app
 
 log = logging.getLogger("dashboard.server")
@@ -35,6 +35,8 @@ class State:
     json_bytes: bytes | None = None
     json_mtime = 0.0
     demo = False
+    saxo_login = False       # a Saxo sign-in is waiting in the browser
+    saxo_error: str | None = None
 
 
 def build_and_save(demo: bool = False, progress=None) -> dict:
@@ -86,6 +88,45 @@ def start_refresh() -> bool:
         State.running, State.error, State.started, State.step = True, None, time.time(), "Starting"
     threading.Thread(target=_refresh_worker, daemon=True).start()
     return True
+
+
+def start_saxo_login() -> bool:
+    """Open Saxo's sign-in page in this computer's browser, then rebuild the report."""
+    from . import saxo as SX
+    st = load_settings()
+    if State.demo or not st.saxo_on:
+        return False
+    with State.lock:
+        if State.saxo_login:
+            return True
+        State.saxo_login, State.saxo_error = True, None
+
+    def work():
+        try:
+            SX.login(SX.TokenStore(DATA_DIR / "live", st.saxo_env, st.saxo_key, st.saxo_secret), st.saxo_redirect)
+            start_refresh()
+        except Exception as exc:
+            log.error("Saxo sign-in failed: %s", exc)
+            State.saxo_error = str(exc)
+        finally:
+            State.saxo_login = False
+    threading.Thread(target=work, daemon=True).start()
+    return True
+
+
+def _keep_saxo_signed_in(every: int = 480) -> None:
+    """Saxo tokens lapse within the hour, so renew them for as long as the dashboard runs."""
+    from . import saxo as SX
+    while True:
+        try:
+            st = load_settings()
+            if st.saxo_on:
+                store = SX.TokenStore(DATA_DIR / "live", st.saxo_env, st.saxo_key, st.saxo_secret)
+                if store.signed_in():
+                    store.access_token(min_left=every + 120, redirect_url=st.saxo_redirect)
+        except Exception as exc:
+            log.warning("Saxo sign-in not renewed: %s", exc)
+        time.sleep(every)
 
 
 def _report_path():
@@ -155,7 +196,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, data) if data else self._send(204, b"")
         if path == "/api/status":
             return self._json(200, {"running": State.running, "step": State.step, "error": State.error,
-                                    "finished": State.finished, "has_report": _report_path().exists()})
+                                    "finished": State.finished, "has_report": _report_path().exists(),
+                                    "saxo_login": State.saxo_login, "saxo_error": State.saxo_error})
         if path == "/api/plan":
             from . import plan_tools as PT
             return self._json(200, {"plan": PT.load_plan(), "changes": PT.list_changes(30)})
@@ -267,6 +309,9 @@ class Handler(BaseHTTPRequestHandler):
             if res.get("refresh"):
                 start_refresh()
             return self._json(400 if "error" in res else 200, res)
+        if path == "/api/saxo/login":
+            ok = start_saxo_login()
+            return self._json(202 if ok else 400, {"started": ok} if ok else {"error": "Saxo is not set up. Add its keys to .env and set [saxo] environment to live."})
         if path == "/api/refresh":
             started = start_refresh()
             return self._json(202, {"started": started, "running": True})
@@ -302,6 +347,8 @@ def serve(port: int = 8050, open_browser: bool = True, demo: bool = False) -> No
     if not p.exists() or time.time() - p.stat().st_mtime > STALE_AFTER:
         start_refresh()
     threading.Thread(target=_warm_up, daemon=True).start()
+    if not demo:
+        threading.Thread(target=_keep_saxo_signed_in, daemon=True).start()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     log.info("Dashboard running at %s (started %s)", url, datetime.now().strftime("%H:%M"))
     if open_browser:

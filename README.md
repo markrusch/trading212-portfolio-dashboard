@@ -85,6 +85,8 @@ The agent needs your own Anthropic API key, and usage is billed to you. You set 
 2. Copy `.env.example` to `.env` and fill in the key and secret.
 3. Run `python -m portfolio_dashboard serve`.
 
+To add a Saxo Bank account, see [docs/configuration.md](docs/configuration.md#saxo-bank).
+
 Your settings live in `config.toml`, created on first run. [docs/configuration.md](docs/configuration.md) covers benchmarks, rebalancing targets, the daily email and the research agent.
 
 ## Privacy and security

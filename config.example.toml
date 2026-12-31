@@ -4,6 +4,15 @@
 [trading212]
 environment = "live"          # "live" or "demo" (Trading 212 paper trading)
 
+# Optional second account. Put SAXO_APP_KEY and SAXO_APP_SECRET in .env, then run: python -m portfolio_dashboard saxo
+[saxo]
+environment = "sim"           # "sim" only tests the connection; "live" adds your account to the dashboard
+redirect_url = "http://localhost:8765/callback"   # exactly as registered with your Saxo app
+
+# Optional: the broker your new savings go to ("Trading 212" or "Saxo"). Shown on the Overview and Trades pages; the research agent follows it.
+[brokers]
+# new_money = "Saxo"
+
 [email]
 recipients = ["you@example.com"]
 sender = "you@example.com"    # account that sends the report (needs GMAIL_APP_PASSWORD in .env)

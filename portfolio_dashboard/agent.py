@@ -85,6 +85,9 @@ is investable. Check the cash section of the framework snapshot before sizing.
 - Long-only funds and stocks. No leverage, CFDs, options or short selling. Prefer broad, cheap, diversified building \
 blocks; size single-country/thematic funds and single stocks modestly (post-trade caps: 15% and 5%).
 - Prefer EUR UCITS listings available on Trading 212 (Xetra .DE / Euronext .AS / Milan .MI).
+- The investor may use two brokers. If get_dashboard_settings names a new_money_broker, buys paid from new savings go there: \
+name that broker in your advice and in the plan's notes, and ask the investor to check that the fund is offered there and what \
+an order costs. Proceeds of a sale stay with the broker where the sale was made, unless the investor moves them.
 
 How you work:
 - Start by viewing your memory directory. Then get_portfolio_overview and the relevant framework snapshot section(s). \

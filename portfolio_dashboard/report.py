@@ -9,7 +9,7 @@ from typing import Callable
 import numpy as np
 import pandas as pd
 
-from . import countries, factors, fundamentals as FU, history as H, marketdata as md, quant as Q, risk, spending as SP, strategies as ST
+from . import countries, factors, fundamentals as FU, history as H, marketdata as md, quant as Q, risk, saxo as SX, spending as SP, strategies as ST
 from .config import CACHE_DIR, DATA_DIR, Settings
 from .trading212 import Trading212Client
 
@@ -54,6 +54,31 @@ def _normalize_account(s: dict) -> dict:
             "invested": invested, "cost": float(inv.get("totalCost") or 0),
             "unrealized_pl": float(inv.get("unrealizedProfitLoss") or 0),
             "realized_pl": float(inv.get("realizedProfitLoss") or 0)}
+
+
+def _value_saxo(rows: list[dict], fx: float, base: str, revalue: bool) -> list[str]:
+    """Convert Saxo amounts to the base currency. Positions without a price from Saxo, or from a saved copy, are valued at
+    today's market price instead. Returns the tickers that could not be valued."""
+    missing = []
+    for h in rows:
+        for k in ("value", "cost", "pnl"):
+            h[k] *= fx
+        if h["value"] and not revalue:
+            continue
+        px, ccy = md._quote(h["symbol"]) if h.get("symbol") else (None, "")
+        rate = None
+        if px and np.isfinite(px):
+            s = md.fx_series({ccy or base}, base, 1)[ccy or base].dropna()
+            major, div = md.MINOR_UNITS.get(ccy, (ccy or base, 1))
+            rate = float(s.iloc[-1]) if len(s) else (1 / div if major == base else None)
+        if rate is None:
+            if not h["value"]:
+                missing.append(h["ticker"])
+            continue
+        cost = h["cost"] or h["quantity"] * float(h["avg_price"] or px) * rate   # without a price Saxo gives no cost in base currency
+        h.update({"value": h["quantity"] * px * rate, "current_price": px, "cost": cost})
+        h["pnl"] = h["value"] - cost
+    return missing
 
 
 def _period_return(r: pd.Series, start: pd.Timestamp) -> float:
@@ -211,26 +236,86 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
     account = _normalize_account(summary)
     base = account["currency"]
     holdings = [h for h in (_normalize_position(p, instruments) for p in raw_pos) if h["quantity"] > 0]
+    t212_qty = {h["ticker"]: h["quantity"] for h in holdings}
+    t212_account, t212_txns = dict(account), txns
+
+    # 1b. Saxo, if connected. Its history joins the ledger only when it adds up to today's holdings and cash.
+    brokers = [{"name": "Trading 212", "status": "ok", "value": account["total_value"], "cash": account["cash"], "invested": account["invested"]}]
+    saxo, saxo_rows, saxo_hist, saxo_status, saxo_gap = None, [], None, None, None
+    if settings.saxo_on and not demo:
+        step("Fetching account from Saxo")
+        saxo, saxo_status, why = SX.load_account(settings, data_dir)
+        if why:
+            when = f"using the positions of {saxo['fetched_at'][:16].replace('T', ' ')} at current prices" if saxo else "Saxo is not included"
+            notes.append(f"Saxo: {why}; {when}.")
+        if saxo:
+            saxo_rows, skipped = SX.holdings(saxo)
+            if skipped:
+                notes.append("Saxo positions left out of the holdings because they are leveraged or short: " + ", ".join(skipped) + ".")
+            hist = SX.history(saxo)
+            saxo_gap = SX.reconcile(saxo, saxo_rows, hist)
+            if saxo_gap:
+                notes.append(f"Saxo is in the account value and holdings, but not in the performance history: {saxo_gap}.")
+            else:
+                saxo_hist = hist
+                isins = {o["order"]["ticker"]: o["order"]["instrument"]["isin"] for o in hist["orders"]}
+                for h in saxo_rows:
+                    h["isin"] = isins.get(h["ticker"])
+                txns, divs, orders = ((a or []) + b for a, b in ((txns, hist["transactions"]), (divs, hist["dividends"]), (orders, hist["orders"])))
+    fills = H.fills_frame(orders or [])
+
+    # 2. Map tickers to Yahoo symbols (current holdings + everything ever traded) ----
+    step("Matching instruments to market data")
+    to_resolve = holdings + saxo_rows
+    if not fills.empty:
+        held = {h["ticker"] for h in to_resolve}
+        for t, r in fills.groupby("ticker").last().iterrows():
+            if t not in held:
+                to_resolve.append({"ticker": t, "isin": r["isin"], "currency": r["currency"], "current_price": None})
+    symmap = md.resolve_symbols(to_resolve, data_dir / "symbol_map.json", overrides)
+    for h in holdings + saxo_rows:
+        m = symmap.get(h["ticker"], {})
+        h["symbol"], h["symbol_verified"] = m.get("symbol"), m.get("verified", False)
+    alias = {}
+    if saxo:
+        b = SX.balances(saxo)
+        rate = 1.0 if b["currency"] == base else float(md.fx_series({b["currency"]}, base, 1)[b["currency"]].dropna().iloc[-1])
+        no_price = _value_saxo(saxo_rows, rate, base, revalue=saxo_status == "saved")
+        if no_price:
+            notes.append("No price for these Saxo holdings, so they count as zero: " + ", ".join(no_price) + ".")
+        held_value, cash = sum(h["value"] for h in saxo_rows), b["cash"] * rate
+        saxo_total = cash + b["other"] * rate + held_value
+        if saxo_status == "ok" and b["total"] and abs(saxo_total / (b["total"] * rate) - 1) > 0.01:
+            notes.append(f"Saxo reports €{b['total'] * rate:,.0f}, the dashboard values it at €{saxo_total:,.0f}. Check the prices of your Saxo holdings.")
+        pnl = sum(h["pnl"] for h in saxo_rows)
+        for k, v in (("total_value", saxo_total), ("cash", cash), ("cash_free", cash), ("other", b["other"] * rate), ("invested", held_value),
+                     ("cost", sum(h["cost"] for h in saxo_rows)), ("unrealized_pl", pnl)):
+            account[k] += v
+        brokers.append({"name": "Saxo", "status": saxo_status, "value": saxo_total, "cash": cash, "invested": held_value, "as_of": saxo["fetched_at"], "in_history": saxo_hist is not None})
+        # The same listing at both brokers is one holding; Saxo's trades then go by the shared ticker too
+        rule_tickers = {r["symbol"]: t for t, r in settings.rebalance.items() if isinstance(r, dict) and r.get("symbol")}
+        holdings, alias = SX.merge(holdings, saxo_rows, rule_tickers)
+        for old, new in alias.items():
+            symmap.setdefault(new, symmap.get(old, {}))
+        if saxo_hist and not fills.empty:
+            by_symbol = {}
+            for t in list(t212_qty) + sorted(set(fills.loc[fills["source"] != "SAXO", "ticker"])):
+                if symmap.get(t, {}).get("symbol"):
+                    by_symbol.setdefault(symmap[t]["symbol"], t)
+            for s, t in rule_tickers.items():
+                by_symbol.setdefault(s, t)
+            is_saxo = fills["source"] == "SAXO"
+            for t in set(fills.loc[is_saxo, "ticker"]) - set(alias):   # sold since: join the other broker's ticker if there is one
+                alias[t] = by_symbol.get(symmap.get(t, {}).get("symbol"), t)
+                symmap.setdefault(alias[t], symmap.get(t, {}))
+            fills.loc[is_saxo, "ticker"] = fills.loc[is_saxo, "ticker"].map(lambda t: alias.get(t, t))
+    elif settings.saxo_on and not demo:
+        brokers.append({"name": "Saxo", "status": "missing", "value": None, "cash": None, "invested": None, "as_of": None, "in_history": False})
     invested_total = sum(h["value"] for h in holdings) or account["invested"]
     for h in holdings:
         h["weight"] = h["value"] / invested_total if invested_total else 0.0
         h["weight_total"] = h["value"] / account["total_value"] if account["total_value"] else 0.0
         h["pnl_pct"] = h["pnl"] / h["cost"] if h["cost"] else np.nan
-
-    fills = H.fills_frame(orders or [])
-
-    # 2. Map tickers to Yahoo symbols (current holdings + everything ever traded) ----
-    step("Matching instruments to market data")
-    to_resolve = list(holdings)
-    if not fills.empty:
-        held = {h["ticker"] for h in holdings}
-        for t, r in fills.groupby("ticker").last().iterrows():
-            if t not in held:
-                to_resolve.append({"ticker": t, "isin": r["isin"], "currency": r["currency"], "current_price": None})
-    symmap = md.resolve_symbols(to_resolve, data_dir / "symbol_map.json", overrides)
-    for h in holdings:
-        m = symmap.get(h["ticker"], {})
-        h["symbol"], h["symbol_verified"] = m.get("symbol"), m.get("verified", False)
     unmatched = [h["ticker"] for h in holdings if not h["symbol"]]
     unverified = [f"{h['ticker']}→{h['symbol']}" for h in holdings if h["symbol"] and not h["symbol_verified"]]
     if unmatched:
@@ -461,15 +546,16 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
 
     # 8. Real account history, cash flows, income ------------------------------------------------
     step("Reconstructing account history")
-    fx_all = md.fx_series({c for c in {t.get("currency") for t in (txns or [])} if c and c != base}, base, years + 1) \
+    fx_all = md.fx_series({c for c in {t.get("currency") for t in (txns or []) + (divs or [])} if c and c != base}, base, years + 1) \
         if txns else {}
     events = H.cash_events(txns or [], divs or [], fills, base, fx_all)
     account_hist, xirr_val, twr = None, None, None
     if txns or not fills.empty:
         try:
-            qty_now = {h["ticker"]: h["quantity"] for h in holdings}
-            pending = max(float(account.get("other") or 0.0), 0.0)   # card payments approved, not yet booked
-            account_hist = H.reconstruct(fills, events, qty_now, account["cash"], px_raw,
+            joined = saxo_hist is not None
+            qty_now = {h["ticker"]: h["quantity"] for h in holdings} if joined or not saxo else t212_qty
+            pending = max(float(t212_account.get("other") or 0.0), 0.0)   # card payments approved, not yet booked
+            account_hist = H.reconstruct(fills, events, qty_now, account["cash"] if joined else t212_account["cash"], px_raw,
                                          {t: m.get("symbol") for t, m in symmap.items()}, cash_pending=pending)
             if account_hist is not None:
                 res = account_hist.attrs.get("cash_residual", 0.0)
@@ -490,11 +576,11 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
             notes.append(f"Account history reconstruction failed: {exc}")
     monthly = H.monthly_activity(events)
     spend = {}
-    if txns:
+    if t212_txns:
         try:
             dv_month = (events[events["kind"] == "DIVIDEND"].assign(m=lambda e: e["date"].dt.to_period("M").astype(str))
                         .groupby("m")["amount"].sum()) if not events.empty else None
-            spend = SP.build(txns, exports, dv_month, base, fx_all, settings.spending_overrides)
+            spend = SP.build(t212_txns, exports, dv_month, base, fx_all, settings.spending_overrides)
         except Exception as exc:
             notes.append(f"Spending analysis failed: {exc}")
     positions_log = H.closed_and_realised(fills, {h["ticker"]: h["quantity"] for h in holdings})
@@ -502,6 +588,8 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
     net_deposits = None
     if not events.empty:
         net_deposits = float(events.loc[events["kind"].isin(H.EXTERNAL), "amount"].sum())
+        if saxo and saxo_hist is None:   # no usable history: what is there now, less its open result, must have been put in
+            net_deposits += saxo_total - pnl
     cutoff = pd.Timestamp(now.date()) - pd.DateOffset(years=1)
     recent = events[events["date"] > cutoff] if not events.empty else events
     income_12m = {
@@ -525,7 +613,7 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
                                else f"to get back to {rb['target']:.1%}."))
     step("Finishing")
     return {
-        "generated": now, "demo": demo, "base": base, "account": account, "holdings": holdings,
+        "generated": now, "demo": demo, "base": base, "account": account, "holdings": holdings, "brokers": brokers,
         "day_pl": day_pl, "day_ret": day_pl / day_base if day_base else np.nan,
         "net_deposits": net_deposits, "dividends_12m": income_12m["dividends"], "income_12m": income_12m,
         "dividends_recent": div_recent,

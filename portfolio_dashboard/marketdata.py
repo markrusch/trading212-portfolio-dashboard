@@ -15,6 +15,10 @@ warnings.filterwarnings("ignore", category=FutureWarning)
 T212_SUFFIX = {"l": ".L", "d": ".DE", "a": ".AS", "p": ".PA", "m": ".MI", "e": ".MC",
                "s": ".SW", "z": ".SW", "b": ".BR", "v": ".VI", "k": ".CO", "o": ".OL",
                "h": ".HE", "f": ".F", "t": ".TO"}
+# Saxo symbols end in the exchange code (IWDA:xams)
+MIC_SUFFIX = {"xams": ".AS", "xetr": ".DE", "xfra": ".F", "xlon": ".L", "xpar": ".PA", "xmil": ".MI", "xmce": ".MC", "xmad": ".MC",
+              "xbru": ".BR", "xswx": ".SW", "xvtx": ".SW", "xcse": ".CO", "xome": ".ST", "xsto": ".ST", "xosl": ".OL", "xhel": ".HE",
+              "xwbo": ".VI", "xlis": ".LS", "xtse": ".TO", "xnas": "", "xnys": "", "arcx": "", "bats": "", "xase": ""}
 T212_COUNTRY = {"US": "", "CA": ".TO", "GB": ".L", "DE": ".DE", "NL": ".AS", "FR": ".PA"}
 
 # Yahoo reports minor units with lowercase letters; Trading 212 uses e.g. GBX.
@@ -31,7 +35,11 @@ def norm_ccy(ccy: str | None) -> str:
 def _candidates(t212_ticker: str, isin: str | None) -> list[str]:
     base = t212_ticker[:-3] if t212_ticker.endswith("_EQ") else t212_ticker
     out: list[str] = []
-    if "_" in base:
+    if ":" in base:
+        sym, mic = base.rsplit(":", 1)
+        if mic.lower() in MIC_SUFFIX:
+            out.append(sym.upper().replace(".", "-").replace("/", "-") + MIC_SUFFIX[mic.lower()])
+    elif "_" in base:
         sym, country = base.rsplit("_", 1)
         if country in T212_COUNTRY:
             sym = sym.replace(".", "-") if country == "US" else sym  # BRK.B -> BRK-B

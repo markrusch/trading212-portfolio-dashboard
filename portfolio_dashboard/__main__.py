@@ -2,6 +2,7 @@
 
     python -m portfolio_dashboard serve          # live dashboard with refresh button (http://127.0.0.1:8050)
     python -m portfolio_dashboard                # build dashboard + send the daily email (once per day)
+    python -m portfolio_dashboard saxo           # sign in to Saxo and check the connection
     python -m portfolio_dashboard --no-email     # just rebuild the dashboard files
     python -m portfolio_dashboard --open         # also open the saved dashboard file
     python -m portfolio_dashboard --demo         # sample portfolio, no Trading 212 credentials needed
@@ -22,7 +23,7 @@ from .config import DATA_DIR, LOG_DIR, OUTPUT_DIR, ensure_local_files, load_sett
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Trading 212 portfolio dashboard and daily email")
-    ap.add_argument("command", nargs="?", default="run", choices=["run", "serve"])
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "serve", "saxo"])
     ap.add_argument("--no-email", action="store_true")
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--demo", action="store_true")
@@ -38,6 +39,14 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(LOG_DIR / "run.log", encoding="utf-8"), logging.StreamHandler()])
     log = logging.getLogger("dashboard")
+
+    if args.command == "saxo":
+        from . import saxo
+        try:
+            return saxo.check(load_settings(), DATA_DIR / "live")
+        except Exception as exc:
+            print(f"Saxo: {exc}")
+            return 1
 
     if args.command == "serve":
         from .server import serve

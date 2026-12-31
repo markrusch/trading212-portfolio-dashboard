@@ -84,7 +84,19 @@ class Settings:
     rebalance_groups: dict[str, dict] = field(default_factory=dict)
     etf_lookthrough: dict[str, dict[str, float]] = field(default_factory=dict)
     candidates: dict[str, dict] = field(default_factory=dict)
+    saxo_key: str | None = None
+    saxo_secret: str | None = None
+    saxo_env: str = "sim"
+    saxo_redirect: str = "http://localhost:8765/callback"
+    new_money: str | None = None   # broker that new savings go to, as named on the dashboard
 
+    @property
+    def saxo_on(self) -> bool:
+        """Add Saxo to the dashboard? Only a live account: Saxo's simulation holds play money."""
+        return bool(self.saxo_key and self.saxo_secret and self.saxo_env == "live")
+
+
+BROKERS = ("Trading 212", "Saxo")
 
 # Funds the optimiser may use besides your holdings and the benchmarks (EUR listings on Xetra).
 DEFAULT_CANDIDATES = {
@@ -120,6 +132,10 @@ def load_settings() -> Settings:
     t212 = cfg.get("trading212", {})
     email = cfg.get("email", {})
     analysis = cfg.get("analysis", {})
+    saxo = cfg.get("saxo", {}) or {}
+    new_money = (cfg.get("brokers", {}) or {}).get("new_money") or None
+    if new_money not in (None, *BROKERS):
+        raise ValueError(f"[brokers] new_money must be one of {', '.join(BROKERS)}, not '{new_money}'")
     return Settings(
         t212_key=os.getenv("TRADING_212_API_KEY"),
         t212_secret=os.getenv("TRADING_212_API_SECRET"),
@@ -144,4 +160,9 @@ def load_settings() -> Settings:
         etf_lookthrough=cfg.get("etf_lookthrough", {}) or {},
         candidates={k: (v if isinstance(v, dict) else {"symbol": v, "group": "Other"})
                     for k, v in ((analysis.get("candidates") or DEFAULT_CANDIDATES).items())},
+        saxo_key=(os.getenv("SAXO_APP_KEY") or "").strip() or None,
+        saxo_secret=(os.getenv("SAXO_APP_SECRET") or "").strip() or None,
+        saxo_env=str(saxo.get("environment", "sim")).lower(),
+        saxo_redirect=saxo.get("redirect_url", "http://localhost:8765/callback"),
+        new_money=None if _demo else new_money,
     )

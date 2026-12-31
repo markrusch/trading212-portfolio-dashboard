@@ -19,7 +19,7 @@
     sBucket: 'all', sSearch: '', sLimit: 60, labWin: '3Y', lab: null, range: store.get('range', '1Y'), perfMode: store.get('perfMode', 'account'),
     riskMode: store.get('riskMode', 'holdings'), riskWin: store.get('riskWin', '1Y'), conf: store.get('conf', 0.95),
     horizon: store.get('horizon', 1), model: 'FF5 + Momentum', mapMetric: 'weight',
-    hSearch: '', hView: 'overview', hSort: { key: 'value', dir: -1 }, tSearch: '', tSide: 'all', tLimit: 60,
+    hSearch: '', hBroker: 'all', hView: 'overview', hSort: { key: 'value', dir: -1 }, tSearch: '', tSide: 'all', tLimit: 60,
     qView: store.get('qView', 'plan'), qWin: store.get('qWin', '3Y'), qUni: store.get('qUni', 'idx'), qRet: store.get('qRet', 'factor'),
     qCov: store.get('qCov', 'lw'), qCap: store.get('qCap', 0.35), qErp: store.get('qErp', null), qPick: store.get('qPick', 'maxsharpe'),
     mcPort: 'current', mcYears: store.get('mcYears', 20), mcMonthly: store.get('mcMonthly', null), mcGoal: store.get('mcGoal', null),
@@ -320,6 +320,7 @@
             <div class="hero-lbl"><span class="dot" aria-hidden="true"></span>Account value</div>
             <div class="hero-num" id="hero-num" aria-live="off">${F.money(a.total_value)}</div>
             <div class="hero-meta"><span class="chip" id="hero-gain"></span><span class="chip" id="hero-chg"></span><span class="hero-date" id="hero-date"></span></div>
+            ${(D.brokers || []).length > 1 ? `<div class="hero-meta">${D.brokers.filter(b => ok(b.value)).map(b => `<span class="hero-date">${esc(b.name)} <b>${F.money(b.value)}</b> (cash ${F.money(b.cash)})</span>`).join('')}</div>` : ''}
           </div>
           <div class="hero-side">${seg('ovRange', [['3M', '3M'], ['6M', '6M'], ['YTD', 'YTD'], ['1Y', '1Y'], ['MAX', 'All']], S.ovRange)}
             <div class="hero-hint">Move across the chart to rewind.<br>The dotted line is what you deposited.</div></div>
@@ -328,6 +329,7 @@
       </section>
       <div class="kpis">${k}</div>
       <div class="gap"></div>
+      ${brokerList().length > 1 ? brokersCard() + '<div class="gap"></div>' : ''}
       <div class="grid g-main">
         ${card(S.ovView === 'pnl' ? 'Profit & loss' : 'Holdings, cash and deposits', `<div class="controls" style="margin:0 0 6px">${hist ? seg('ovView', [['value', 'Value'], ['pnl', 'Profit & loss']], S.ovView) : ''}</div><div class="legend" style="margin-bottom:4px">${S.ovView === 'pnl'
           ? `<span><i style="background:${t.ink};height:3px"></i>Total gain</span><span><i style="background:${t.s[1]};height:3px"></i>Trading P/L</span><span><i style="background:${t.s[2]};height:3px"></i>Interest & dividends</span><span><i style="background:${t.mut};height:2px"></i>Other (fees, FX)</span>`
@@ -406,6 +408,7 @@
     });
     bindSegs(el, { ovRange: v => { S.ovRange = v; store.set('ovRange', v); render(); }, ovView: v => { S.ovView = v; store.set('ovView', v); render(); } });
     bindOvTabs(el);
+    $$('[data-broker]', el).forEach(r => r.addEventListener('click', () => { S.hBroker = r.dataset.broker; S.hSearch = ''; location.hash = 'holdings'; }));
     $$('[data-ovtrades]', el).forEach(a => a.addEventListener('click', e => { e.preventDefault(); S.ovTab = 'trades'; store.set('ovTab', 'trades'); render(); window.scrollTo(0, 0); }));
   }
   // ------------------------------------------------------------------ OVERVIEW > TRADES: your trade plan, month by month
@@ -525,7 +528,7 @@
     const nowCard = card(`${isNow ? 'This month' : 'Up next'} · ${esc(F.monthLong(now.month))}`,
       `<div class="tbl-wrap"><table><thead><tr><th class="l">Action</th><th class="l">Instrument</th><th>Amount</th><th>Shares</th><th>Weight now → after</th><th class="l">Why</th><th class="l">Status</th></tr></thead><tbody>${nowRows || '<tr><td class="l mut" colspan="7">Nothing planned this month.</td></tr>'}</tbody>
         <tfoot><tr class="tfoot"><td class="l" colspan="2">Buys ${F.money(buyT)} · sells ${F.money(sellT)}</td><td colspan="5" class="l mut">Net from savings and cash: ${F.money(buyT - sellT)} · expected savings this month ≈ ${F.money(now.saving)}</td></tr></tfoot></table></div>
-       <p class="note">${bufTxt} ${P.rest_of_savings ? 'Rest of your savings: ' + esc(P.rest_of_savings) + '. ' : ''}<a href="#quant" id="tr-nt">Next trades</a> sizes the equity part. Weights are a share of invested money; “to target, live” amounts follow your band rule in config.toml. A trade is ticked off when Trading 212 shows the fill${isNow ? '' : ` (counting from ${F.date(String(P.updated).slice(0, 10))})`}.</p>`,
+       <p class="note">${bufTxt} ${P.rest_of_savings ? 'Rest of your savings: ' + esc(P.rest_of_savings) + '. ' : ''}<a href="#quant" id="tr-nt">Next trades</a> sizes the equity part. Weights are a share of invested money; “to target, live” amounts follow your band rule in config.toml. ${D.meta.new_money ? `New savings go to <b>${esc(D.meta.new_money)}</b>, so place buys there unless a sale at another broker pays for them. ` : ''}A trade is ticked off when it appears in your broker's order history${isNow ? '' : ` (counting from ${F.date(String(P.updated).slice(0, 10))})`}.</p>`,
       open.length ? `${open.length} to do` : items.length ? 'All done' : '');
 
     // upcoming months
@@ -703,6 +706,39 @@
     return out.slice(0, 7);
   }
 
+  // ------------------------------------------------------------------ BROKERS
+  // Every broker in use, plus the one new money should go to when it isn't connected yet
+  function brokerList() {
+    const a = D.account; const L = (D.brokers || []).length ? [...D.brokers] : [{ name: 'Trading 212', status: 'ok', value: a.total_value, cash: a.cash, invested: a.invested }];
+    if (D.meta.new_money && !L.some(b => b.name === D.meta.new_money)) L.push({ name: D.meta.new_money, status: 'setup', value: null, cash: null, invested: null });
+    return L;
+  }
+  const atBroker = (h, name) => (h.brokers ? h.brokers[name] : name === 'Trading 212' ? h : null) || null;
+  // a holding as one broker sees it; weights stay a share of all holdings together
+  function brokerRow(h, name) {
+    const p = atBroker(h, name); if (!p) return null;
+    const f = h.value ? p.value / h.value : 0;
+    return { ...h, quantity: p.quantity, value: p.value, cost: p.cost, pnl: p.pnl, avg_price: p.avg_price, pnl_pct: p.cost ? p.pnl / p.cost : NaN,
+      weight: h.weight * f, day_pl: ok(h.day_pl) ? h.day_pl * f : h.day_pl, risk_share: ok(h.risk_share) ? h.risk_share * f : h.risk_share };
+  }
+  function brokersCard() {
+    const L = brokerList(); if (L.length < 2) return '';
+    const t = T(); const total = sum(L.map(b => b.value || 0)); const nm = D.meta.new_money;
+    const status = b => ({
+      ok: '<span class="badge-s good">Up to date</span>', saved: `<span class="badge-s warn">Positions of ${F.date(b.as_of)}</span>`,
+      missing: '<span class="badge-s warn">Sign-in needed</span>', setup: '<span class="badge-s info">Not connected yet</span>',
+    }[b.status] || '');
+    const big = [...L].filter(b => ok(b.value)).sort((x, y) => y.value - x.value)[0];
+    const setup = L.some(b => b.status === 'setup' && b.name === 'Saxo') ? (D.meta.saxo_env === 'sim'
+      ? ' The Saxo keys in use are for its simulation (play money), so your real account is not included. It needs a live app from developer.saxo.' : ' Your Saxo account is not set up in the dashboard yet.') : '';
+    return card('Your money by broker', `<div style="display:flex;gap:2px;height:12px;border-radius:6px;overflow:hidden;background:var(--card2);margin-bottom:10px" aria-hidden="true">${L.map((b, i) => (b.value > 0 ? `<i style="flex:${b.value / total};background:${t.s[i]}"></i>` : '')).join('')}</div>
+      <div class="tbl-wrap"><table><thead><tr><th class="l">Broker</th><th>Value</th><th>Share</th><th>Holdings</th><th>Cash</th><th>Positions</th><th class="l">Status</th></tr></thead><tbody>${L.map((b, i) => `<tr class="click" data-broker="${esc(b.name)}">
+        <td class="l"><i style="display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;background:${t.s[i]}"></i><b>${esc(b.name)}</b>${b.name === nm ? ' <span class="pill buy">New money</span>' : ''}</td>
+        <td>${ok(b.value) ? F.money(b.value) : '–'}</td><td>${ok(b.value) ? F.pct(b.value / total) : '–'}</td><td>${ok(b.invested) ? F.money(b.invested) : '–'}</td><td>${ok(b.cash) ? F.money(b.cash) : '–'}</td>
+        <td>${ok(b.value) ? D.holdings.filter(h => atBroker(h, b.name)).length : '–'}</td><td class="l">${status(b)}</td></tr>`).join('')}</tbody></table></div>
+      <p class="note">${big && total ? `${esc(big.name)} holds ${F.pct(big.value / total, 0)} of the money shown here.` : ''}${nm ? ` New savings go to ${esc(nm)}.` : ''}${setup}</p>`, 'Click a broker to see its positions');
+  }
+
   // ------------------------------------------------------------------ HOLDINGS
   const H_VIEWS = {
     overview: [
@@ -729,9 +765,17 @@
   };
 
   function renderHoldings(el) {
-    const cols = H_VIEWS[S.hView];
+    const BL = brokerList(); const multi = BL.length > 1;
+    if (!BL.some(b => b.name === S.hBroker)) S.hBroker = 'all';
+    const one = multi && S.hBroker !== 'all' ? BL.find(b => b.name === S.hBroker) : null;
+    const split = multi && !one && S.hView !== 'returns' ? BL.filter(b => ok(b.value)) : [];
+    const cols = [...H_VIEWS[S.hView]];
+    const key = S.hView === 'details' ? 'quantity' : 'value';
+    if (split.length > 1) cols.splice(1, 0, ...split.map(b => ['at:' + b.name, esc(b.name), h => (ok(h['at:' + b.name]) ? (key === 'value' ? F.money : F.qty)(h['at:' + b.name]) : '<span class="mut">–</span>')]));
+    const base = one ? D.holdings.map(h => brokerRow(h, one.name)).filter(Boolean)
+      : split.length > 1 ? D.holdings.map(h => ({ ...h, ...Object.fromEntries(split.map(b => ['at:' + b.name, (atBroker(h, b.name) || {})[key]])) })) : D.holdings;
     const q = S.hSearch.toLowerCase();
-    let rows = D.holdings.filter(h => !q || (h.name + ' ' + h.ticker + ' ' + (h.symbol || '') + ' ' + (h.country_label || '')).toLowerCase().includes(q));
+    let rows = base.filter(h => !q || (h.name + ' ' + h.ticker + ' ' + (h.symbol || '') + ' ' + (h.country_label || '')).toLowerCase().includes(q));
     const k = S.hSort.key;
     rows.sort((x, y) => {
       const a = k === 'name' ? x.short : x[k], b = k === 'name' ? y.short : y[k];
@@ -740,27 +784,29 @@
     });
     const arr = key => (S.hSort.key === key ? `<span class="arr">${S.hSort.dir > 0 ? '▲' : '▼'}</span>` : '');
     const head = `<th class="l" data-k="name">Holding${arr('name')}</th>` + cols.map(c => `<th data-k="${c[0]}" class="${c[4] || ''}">${c[1]}${c[3] ? '' : arr(c[0])}</th>`).join('');
-    const body = rows.map(h => `<tr class="click" data-sym="${esc(h.symbol || '')}"><td class="l"><div class="nm">${esc(h.short)}</div><div class="tk">${esc(h.ticker)}${h.symbol ? ' · ' + esc(h.symbol) : ''}${h.type ? ' · ' + esc(h.type) : ''}</div></td>${cols.map(c => `<td class="${c[4] || ''}">${c[2](h)}</td>`).join('')}</tr>`).join('');
+    const body = rows.map(h => `<tr class="click" data-sym="${esc(h.symbol || '')}"><td class="l"><div class="nm">${esc(h.short)}</div><div class="tk">${esc(h.ticker)}${h.symbol ? ' · ' + esc(h.symbol) : ''}${h.type ? ' · ' + esc(h.type) : ''}${(D.brokers || []).length > 1 && h.brokers ? ' · ' + Object.keys(h.brokers).map(esc).join(' + ') : ''}</div></td>${cols.map(c => `<td class="${c[4] || ''}">${c[2](h)}</td>`).join('')}</tr>`).join('');
     const tot = { value: sum(rows.map(h => h.value)), pnl: sum(rows.map(h => h.pnl)), day: sum(rows.map(h => h.day_pl || 0)), cost: sum(rows.map(h => h.cost)) };
-    const foot = S.hView === 'overview' ? `<tr class="tfoot"><td class="l">Total (${rows.length})</td><td>${F.money(tot.value)}</td><td>${F.pct(sum(rows.map(h => h.weight)))}</td><td></td><td class="${tone(tot.day)}">${F.money(tot.day, 0, true)}</td><td class="${tone(tot.pnl)}">${F.money(tot.pnl, 0, true)}</td><td class="${tone(tot.pnl)}">${F.pct(tot.cost ? tot.pnl / tot.cost : NaN, 1, true)}</td><td></td></tr>` : '';
+    const foot = S.hView === 'overview' ? `<tr class="tfoot"><td class="l">Total (${rows.length})</td><td>${F.money(tot.value)}</td>${split.length > 1 ? split.map(b => `<td>${F.money(sum(rows.map(h => h['at:' + b.name] || 0)))}</td>`).join('') : ''}<td>${F.pct(sum(rows.map(h => h.weight)))}</td><td></td><td class="${tone(tot.day)}">${F.money(tot.day, 0, true)}</td><td class="${tone(tot.pnl)}">${F.money(tot.pnl, 0, true)}</td><td class="${tone(tot.pnl)}">${F.pct(tot.cost ? tot.pnl / tot.cost : NaN, 1, true)}</td><td></td></tr>` : '';
     const t = T();
     el.innerHTML = `${rebalanceCard()}
       <div class="controls">
         <input type="search" id="h-search" placeholder="Search holdings, tickers, countries…" value="${esc(S.hSearch)}">
         ${seg('hView', [['overview', 'Overview'], ['returns', 'Returns & risk'], ['details', 'Details']], S.hView)}
-        <span class="card-s">${D.holdings.length} positions · click a row for details</span>
+        ${multi ? seg('hBroker', [['all', 'Both brokers'], ...BL.map(b => [b.name, esc(b.name)])], S.hBroker) : ''}
+        <span class="card-s">${base.length} positions${one ? ` at ${esc(one.name)}${ok(one.cash) ? ` · ${F.money(one.cash)} cash` : ''} · weights are a share of all your holdings` : ''} · click a row for details</span>
       </div>
+      ${one && !base.length ? `<div class="card"><p class="mut">${one.status === 'setup' ? `${esc(one.name)} is not connected yet, so its positions can't be shown.` : one.status === 'missing' ? `Sign in to ${esc(one.name)} to see its positions.` : `No positions at ${esc(one.name)} yet.`}</p></div><div class="gap"></div>` : ''}
       <div class="card flush"><div class="tbl-wrap"><table class="sortable" id="h-table"><thead><tr>${head}</tr></thead><tbody>${body}</tbody>${foot}</table></div></div>
       <div class="gap"></div>
       <div class="grid g2">
         ${card('Unrealised P/L by holding', chart('h-pnl', Math.max(260, rows.length * 26 + 40)))}
         ${card('Return vs volatility (1Y)', chart('h-scatter', Math.max(260, rows.length * 26 + 40)), 'Bubble size = position value')}
       </div>`;
-    const s2 = [...D.holdings].sort((a, b) => a.pnl - b.pnl);
+    const s2 = [...base].sort((a, b) => a.pnl - b.pnl);
     plot('h-pnl', [{ type: 'bar', orientation: 'h', y: s2.map(h => h.short), x: s2.map(h => h.pnl), marker: { color: s2.map(h => (h.pnl >= 0 ? t.s[0] : t.divNeg)), cornerradius: 4 },
       customdata: s2.map(h => [F.money(h.pnl, 0, true), F.pct(h.pnl_pct, 1, true)]), hovertemplate: '%{y}: %{customdata[0]} (%{customdata[1]})<extra></extra>' }],
     layout({ xaxis: { tickprefix: '€', tickformat: ',.0f', zeroline: true, zerolinecolor: t.axis }, yaxis: { showgrid: false } }));
-    const sc = D.holdings.filter(h => ok(h.vol_1y) && ok(h.ret_1y));
+    const sc = base.filter(h => ok(h.vol_1y) && ok(h.ret_1y));
     const maxV = Math.max(...sc.map(h => h.value), 1);
     plot('h-scatter', [{ type: 'scatter', mode: 'markers+text', x: sc.map(h => h.vol_1y), y: sc.map(h => h.ret_1y), text: sc.map(h => (h.weight > 0.045 ? h.short.split(' ').slice(0, 3).join(' ') : '')),
       textposition: 'top center', textfont: { size: 10, color: t.ink2 }, customdata: sc.map(h => h.symbol),
@@ -777,7 +823,7 @@
       S.hSort = { key, dir: S.hSort.key === key ? -S.hSort.dir : (key === 'name' || key === 'country_label' || key === 'top_sector' ? 1 : -1) }; render();
     }));
     $$('tr.click', el).forEach(tr => tr.addEventListener('click', () => openHolding(tr.dataset.sym)));
-    bindSegs(el, { hView: v => { S.hView = v; render(); } });
+    bindSegs(el, { hView: v => { S.hView = v; render(); }, hBroker: v => { S.hBroker = v; render(); } });
   }
 
   function rebalanceCard() {
@@ -795,7 +841,7 @@
     const order = r => r.status === 'in band'
       ? `<span class="mut">No action. Trim above ${F.money(r.trim_at)}, top up below ${F.money(r.topup_at)} (at today's invested total).</span>`
       : `<b>${r.action} ${F.money(Math.abs(r.trade_value))}</b>${ok(r.trade_shares) ? ` ≈ ${F.num(Math.abs(r.trade_shares), 1)} shares at ~${F.num(r.price, 3)} ${esc(r.currency)}` : ''}${r.capped ? `<div class="tk">This month's share of your sleeve budget; ${F.money(r.uncapped_trade)} to go to the ${F.pctT(r.target)} target</div>` : ''}`;
-    const row = (r, sub) => `<tr><td class="l"${sub ? ' style="padding-left:26px"' : ''}><div class="nm">${esc(r.name)}</div><div class="tk">${esc(r.ticker)}${r.symbol ? ' · ' + esc(r.symbol) : ''}${r.held ? '' : ' · not held yet'}${r.note ? ' · ' + esc(r.note) : ''}</div></td>
+    const row = (r, sub) => `<tr><td class="l" style="white-space:normal;min-width:240px${sub ? ';padding-left:26px' : ''}"><div class="nm">${esc(r.name)}</div><div class="tk">${esc(r.ticker)}${r.symbol ? ' · ' + esc(r.symbol) : ''}${r.held ? '' : ' · not held yet'}${r.note ? ' · ' + esc(r.note) : ''}</div></td>
       <td>${F.pct(r.weight)}</td><td>${F.pctT(r.target)} <span class="tk">(${F.pctT(r.low)}–${F.pctT(r.high)})</span></td><td>${gauge(r)}</td>
       <td class="l">${statusPill(r)}</td><td class="l wrap-txt">${order(r)}</td></tr>`;
     const groups = D.rebalance_groups || [];
@@ -1588,6 +1634,7 @@
     el.innerHTML = `<div class="grid g-main"><div class="card method">
       <h3 style="margin-top:0">Data</h3>
       <ul><li><b>Trading 212</b> (account ${esc(m.account_id || '')}): positions, cash, P/L, orders, transactions and dividends via the public API.</li>
+      ${(D.brokers || []).some(b => b.name === 'Saxo') ? '<li><b>Saxo Bank</b>: positions, cash and transactions via Saxo OpenAPI, read-only. The same listing at both brokers counts as one holding. Saxo joins the performance history only when its transactions add up to its positions and cash. The Savings page covers Trading 212 only.</li>' : ''}
       <li><b>Yahoo Finance</b>: daily prices for every instrument and benchmark, converted to ${esc(m.base)}. Prices to ${F.date(m.price_date)}. One-day spikes that fully revert the next day are removed as bad ticks.</li>
       <li><b>Kenneth French data library</b>: ${esc(m.factor_region)} Fama-French 5 factors and momentum (daily, compounded to weekly).</li>
       <li><b>Damodaran (NYU Stern)</b>: country risk premiums, default spreads, Moody's ratings (updated ${F.date(m.crp_updated)}).</li></ul>
@@ -1644,7 +1691,8 @@
       <div class="gap"></div>
       <div class="grid g2">
         ${card('Position', `<div class="kv">
-          <div>Quantity</div><div>${F.qty(h.quantity)}${h.qty_in_pies ? ` <span class="tk">(${F.qty(h.qty_in_pies)} in pies)</span>` : ''}</div>
+          <div>Quantity</div><div>${F.qty(h.quantity)}${h.qty_in_pies ? ` <span class="tk">(${F.qty(h.qty_in_pies)} in pies)</span>` : ''}</div>${Object.keys(h.brokers || {}).length > 1 ? Object.entries(h.brokers).map(([n, b]) => `
+          <div>At ${esc(n)}</div><div>${F.qty(b.quantity)} · ${F.money(b.value)}</div>`).join('') : ''}
           <div>Average price</div><div>${F.num(h.avg_price, 2)} ${esc(h.currency)}</div><div>Current price</div><div>${F.num(h.current_price, 2)} ${esc(h.currency)}</div>
           <div>Cost</div><div>${F.money(h.cost)}</div><div>Realised P/L</div><div class="${tone(h.realised)}">${F.money(h.realised, 2, true)}</div>
           <div>Trades</div><div>${h.trades ?? '–'}</div><div>First bought</div><div>${F.date(h.first_buy || h.opened)}</div></div>`)}
@@ -1719,7 +1767,10 @@
     const msgs = [];
     if (m.demo) msgs.push('Demo mode: sample portfolio, not your Trading 212 account.');
     if (!LIVE) msgs.push('Snapshot from ' + new Date(m.generated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Run “python -m portfolio_dashboard serve” for live data.');
-    banner.hidden = !msgs.length; banner.innerHTML = msgs.map(x => `<div>${esc(x)}</div>`).join('');
+    const sx = (D.brokers || []).find(b => b.name === 'Saxo' && b.status !== 'ok');
+    const sxMsg = sx ? `<div>${sx.status === 'saved' ? `Your Saxo sign-in has lapsed. Showing its positions of ${F.date(sx.as_of)} at current prices.` : 'Saxo is not connected, so it is missing from these numbers.'}${LIVE ? ' <button class="btn ghost" id="saxo-login">Sign in to Saxo</button>' : ''}</div>` : '';
+    banner.hidden = !msgs.length && !sxMsg; banner.innerHTML = msgs.map(x => `<div>${esc(x)}</div>`).join('') + sxMsg;
+    const sb = $('#saxo-login'); if (sb) sb.addEventListener('click', saxoLogin);
   }
 
   function populateBench() {
@@ -1764,6 +1815,23 @@
     const data = await r.json();
     try { const p = await (await fetch('/api/plan', { cache: 'no-store' })).json(); data.plan = p.plan; data.changes = p.changes; } catch (e) { /* keep the plan from the report */ }
     planMemo = null; setData(data); return true;
+  }
+  async function saxoLogin() {
+    const b = $('#saxo-login'); if (b) b.disabled = true;
+    try {
+      const r = await fetch('/api/saxo/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: '{}' });
+      if (!r.ok) throw new Error((await r.json()).error);
+      toast('Sign in on the Saxo page that just opened.');
+      for (;;) {
+        const st = await (await fetch('/api/status', { cache: 'no-store' })).json();
+        if (st.saxo_error) throw new Error(st.saxo_error);
+        if (!st.saxo_login) break;
+        await sleep(1000);
+      }
+      const st = await pollUntilDone(); setRefreshing(false);
+      if (st.error) throw new Error(st.error);
+      await loadReport(); toast('Saxo is connected.');
+    } catch (e) { setRefreshing(false); toast('Saxo: ' + e.message, true); if (b) b.disabled = false; }
   }
   async function refresh(silent = false) {
     if (!LIVE) { window.open('http://127.0.0.1:8050/', '_blank'); toast('Opening the live dashboard. Run “python -m portfolio_dashboard serve” if it does not load.'); return; }

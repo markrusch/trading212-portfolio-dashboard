@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Optional Saxo Bank account, read-only: holdings and cash at both brokers in one overview
+- Value, cash and share per broker on the Overview, a broker switch on Holdings, and a setting for the broker that new savings go to
+- A fund held only at Saxo now counts for its rebalancing rule
 - Strategy lab on the Ideas page: seven strategies with their economic logic, tested on decades of data after costs
 - Test a raw hypothesis in your own words, such as "buy last year's best S&P 500 share": your exact rule first, then variations across groups, lookbacks and holding periods, compared with luck
 - Index tests use the members of that time (S&P 500 since 1996, Nasdaq-100 since 2003), 21 countries and 49 industries

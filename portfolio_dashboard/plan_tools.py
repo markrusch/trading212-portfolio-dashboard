@@ -399,6 +399,7 @@ def dashboard_settings() -> dict:
                                              for r in R.get("rebalance") or []],
         "groups_status_at_last_refresh": R.get("rebalance_groups") or [],
         "report_generated": (R.get("meta") or {}).get("generated"),
+        "new_money_broker": (cfg.get("brokers") or {}).get("new_money"),
         "trade_plan": load_plan(),
         "recent_changes": list_changes(10),
         "how_it_works": "Weights are % of invested holdings (cash excluded). Rules are keyed by Trading 212 ticker. Group members' "
