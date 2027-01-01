@@ -3,6 +3,7 @@ factor loadings, country risk and activity."""
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import Callable
 
@@ -203,16 +204,20 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
         notes.append("DEMO MODE: sample portfolio, not your Trading 212 account.")
     else:
         client = Trading212Client(settings.t212_key, settings.t212_secret, settings.t212_env)
+        pool = ThreadPoolExecutor(max_workers=5)     # waiting for brokers is most of a refresh, so ask them side by side
+        saxo_job = pool.submit(SX.load_account, settings, data_dir) if settings.saxo_on else None
         summary = client.account_summary()
         raw_pos = client.positions()
         instruments, txns, divs = {}, None, None
         step("Updating transaction, dividend and order history")
-        for name, fn in (("Instrument metadata", lambda: client.instruments(CACHE_DIR / "t212_instruments.json")),
+        jobs = [(name, pool.submit(fn)) for name, fn in (("Instrument metadata", lambda: client.instruments(CACHE_DIR / "t212_instruments.json")),
                          ("Transaction history", lambda: client.transactions(data_dir / "transactions.json")),
                          ("Dividend history", lambda: client.dividends(data_dir / "dividends.json")),
-                         ("Order history", lambda: client.orders(data_dir / "orders.json"))):
+                         ("Order history", lambda: client.orders(data_dir / "orders.json")))]
+        pool.shutdown(wait=False)
+        for name, job in jobs:
             try:
-                val = fn()
+                val = job.result()
             except Exception as exc:
                 notes.append(f"{name} unavailable ({exc}).")
                 continue
@@ -244,7 +249,7 @@ def build_report(settings: Settings, demo: bool = False, progress: Progress | No
     saxo, saxo_rows, saxo_hist, saxo_status, saxo_gap = None, [], None, None, None
     if settings.saxo_on and not demo:
         step("Fetching account from Saxo")
-        saxo, saxo_status, why = SX.load_account(settings, data_dir)
+        saxo, saxo_status, why = saxo_job.result()
         if why:
             when = f"using the positions of {saxo['fetched_at'][:16].replace('T', ' ')} at current prices" if saxo else "Saxo is not included"
             notes.append(f"Saxo: {why}; {when}.")

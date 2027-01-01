@@ -72,6 +72,28 @@ def test_cross_site_post_is_refused(call):
     assert call("POST", "/api/refresh", {"Content-Type": "application/json"})[0] == 403
 
 
+def test_every_answer_carries_the_browser_protections(monkeypatch, tmp_path):
+    """Headers on a page, data and an error alike; and a fault tells the page nothing about the inside."""
+    import urllib.error
+    import urllib.request
+    monkeypatch.setitem(server.ROUTES, ("GET", "/api/status"), server.Route(lambda q: 1 / 0, True))
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        for path, code in (("/", 200), ("/api/none", 404), ("/api/status", 500)):
+            try:
+                r = urllib.request.urlopen(f"http://127.0.0.1:{httpd.server_address[1]}{path}", timeout=5)
+            except urllib.error.HTTPError as exc:
+                r = exc
+            policy, body = r.headers["Content-Security-Policy"], r.read().decode()
+            assert r.status == code and "frame-ancestors 'none'" in policy and r.headers["X-Content-Type-Options"] == "nosniff"
+            assert "unsafe" not in next(p for p in policy.split(";") if "script-src" in p)
+            assert "ZeroDivision" not in body
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_same_origin_post_is_accepted(call):
     assert call("POST", "/api/refresh", OK)[0] == 202
 

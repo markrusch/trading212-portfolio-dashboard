@@ -1,10 +1,10 @@
-# Portfolio Dashboard for Trading 212
+# Rusch-Fund
 
-[![Tests](https://github.com/markrusch/trading212-portfolio-dashboard/actions/workflows/tests.yml/badge.svg)](https://github.com/markrusch/trading212-portfolio-dashboard/actions/workflows/tests.yml)
+[![Tests](https://github.com/markrusch/rusch-fund/actions/workflows/tests.yml/badge.svg)](https://github.com/markrusch/rusch-fund/actions/workflows/tests.yml)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-2445c8)](requirements.txt)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-2445c8)](LICENSE)
 
-A self-hosted dashboard that shows retail investors what they own, how it has really performed and where the risk sits, with an AI research agent that investigates ideas against your actual portfolio. It connects to a Trading 212 account through the official API and runs on your own computer. It cannot place trades.
+A self-hosted dashboard that shows retail investors what they own, how it has really performed and where the risk sits, with an AI research agent that investigates ideas against your actual portfolio. It reads Trading 212, Saxo Bank and your bank accounts through their official interfaces and runs on your own computer. It cannot place trades or make payments.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
@@ -18,8 +18,8 @@ A self-hosted dashboard that shows retail investors what they own, how it has re
 You need Python 3.11 or newer and an internet connection for market data.
 
 ```bash
-git clone https://github.com/markrusch/trading212-portfolio-dashboard.git
-cd trading212-portfolio-dashboard
+git clone https://github.com/markrusch/rusch-fund.git
+cd rusch-fund
 python -m venv .venv
 .venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
@@ -42,7 +42,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Strategy lab** | Investment strategies that start from economic logic and must survive six hard tests on decades of data. Shows what failed, too. |
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
 | **Accounts** | Net worth over brokers and banks, your share of joint accounts, money in and out per month. Read-only, optional. |
-| **iPhone app** | The dashboard on your Home Screen, view only, over your own private network and locked with Face ID. Optional. |
+| **iPhone app** | The dashboard and the research agent on your Home Screen, over your own private network and locked with Face ID. Optional. |
 | **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
 | **Daily email** | Optional summary with the full dashboard attached as a single HTML file. |
 | **Research agent** | Researches companies, funds and trade ideas in the context of what you already own. Optional, [see below](#research-agent). |

@@ -643,7 +643,8 @@ table.tight th, table.tight td { padding-left: 6px; padding-right: 6px; } .older
 .acc-v { text-align: right; flex: none; max-width: 48%; font-variant-numeric: tabular-nums; } .acc-v .badge-s { white-space: normal; }
 .acc-b { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 7px 0; font-variant-numeric: tabular-nums; } .acc-b i { grid-column: 1 / -1; height: 8px; border-radius: 4px; min-width: 2px; }
 
-/* iPhone app: no research agent, no changes, figures covered when the app is not on screen */
-.phone #agent-btn, .phone .ag-ask-btn, .phone #auto-btn, .phone [data-undo], .phone [data-st-ask], .phone #st-new { display: none !important; }
+/* iPhone app: deleting is for the computer, figures are covered when the app is not on screen */
+.phone #auto-btn, .phone #agent-btn, .phone [data-del], .phone [data-repdel], .phone [data-memdel] { display: none !important; }
+.phone textarea, .phone input, .phone select { font-size: 16px; } /* smaller makes iOS zoom in */
 .phone .top { padding-top: env(safe-area-inset-top); }
 .covered body { visibility: hidden; } .covered { background: #072a31; }

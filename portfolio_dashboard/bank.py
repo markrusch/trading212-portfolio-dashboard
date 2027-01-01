@@ -25,6 +25,7 @@ from urllib.parse import parse_qs, quote, urlparse
 import requests
 
 from .config import is_demo, private_dir, write_private
+from .readonly import ReadOnlyApi
 
 log = logging.getLogger("dashboard.bank")
 API = "https://api.enablebanking.com"
@@ -106,8 +107,11 @@ class Client:
         if not app.get("app_id") or not key.exists():
             raise BankError("Enable Banking is not set up yet. Run: python -m portfolio_dashboard bank setup")
         from cryptography.hazmat.primitives.serialization import load_pem_private_key
-        self.app_id, self.redirect, self.timeout = app["app_id"], app["redirect"], timeout
+        self.app_id, self.redirect = app["app_id"], app["redirect"]
         self._key = load_pem_private_key(key.read_bytes(), None)
+        # starting and ending a consent is all that can be sent; a refused read is not repeated, because banks count reads
+        self.api = ReadOnlyApi(API, lambda: {"Authorization": f"Bearer {self._token()}"}, allow=("POST /auth", "POST /sessions", "DELETE /sessions/*"),
+                               timeout=timeout, retries=0)
 
     def _token(self) -> str:
         from cryptography.hazmat.primitives import hashes
@@ -119,8 +123,7 @@ class Client:
         return part + "." + _b64(self._key.sign(part.encode(), padding.PKCS1v15(), hashes.SHA256()))
 
     def call(self, method: str, path: str, params: dict | None = None, body: dict | None = None) -> dict:
-        r = requests.request(method, API + path, params=params, json=body, timeout=self.timeout, allow_redirects=False,
-                             headers={"Authorization": f"Bearer {self._token()}"})
+        r = self.api.request(method, path, params, body)
         try:
             d = r.json()
         except ValueError:

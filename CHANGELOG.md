@@ -3,7 +3,12 @@
 ## Unreleased
 
 - Optional bank accounts, read-only, through Enable Banking: a new *Accounts* page with net worth, your share of joint accounts, and money in and out per month
-- Optional iPhone app: view only, over your own Tailscale network, unlocked with Face ID, with its own Home Screen icon
+- Optional iPhone app with the research agent and research desk, over your own Tailscale network, unlocked with Face ID, with its own Home Screen icon
+- One read-only connection for all brokers and banks: keys only go to their own host, and nothing can be sent that is not on a short list. Orders and payments are on none of them
+- One table of everything the server answers, which also says what the phone may use, and one format for errors
+- The browser now blocks any script that is not the dashboard's own, on the computer as well
+- Faster: brokers are read side by side, pages are packed for the phone (about a quarter of the size), and the list of conversations is no longer read in full each time
+- New repository name: `rusch-fund`. Old links keep working
 - Bank keys, bank data and passkeys are kept outside the project folder, and never reach the email, the saved file or the research agent
 - New design, called Rusch-Fund: a logo, an opening screen, a loading animation, light and dark themes, and a glass bar with every page in one row
 - New account chart: switch between value, gain and return, read any day, and drag to measure between two dates

@@ -74,7 +74,7 @@ Keys and bank data are kept in `%LOCALAPPDATA%\portfolio-dashboard` (macOS and L
 
 ## iPhone app
 
-Optional and view only. Your computer must be on, with the dashboard running.
+Optional. Your computer must be on, with the dashboard running.
 
 1. Install [Tailscale](https://tailscale.com/download) on your computer and iPhone, and sign in to both with the same account. Protect that account with two-step verification.
 2. Run `python -m portfolio_dashboard phone` (or double-click `scripts\connect-phone.bat`). If Tailscale asks you to turn on HTTPS, follow its link once.
@@ -85,8 +85,9 @@ How it is protected:
 
 - The server listens on your computer only. Tailscale passes on requests from your own login; other people and the public internet are refused. Never turn on Tailscale Funnel for it.
 - Each phone needs a passkey, unlocked with Face ID. Adding one takes a code from your computer that works once, for ten minutes, with five tries.
-- It locks after five minutes off screen, and nothing is saved on the phone.
-- It can look and refresh. It cannot use the research agent, change targets or sign in to a broker or bank.
+- It locks after five minutes off screen, and no figures are saved on the phone.
+- You can use the research agent and the research desk, and undo changes. Deleting conversations, reports or memory, and signing in to a broker or bank, is only possible on the computer.
+- Questions asked from the phone are limited to 10 a day (`phone_questions_per_day` under `[agent]`; 0 turns them off), on top of the cost limit per question.
 
 Lost your phone? Remove it in the Tailscale admin console and run `python -m portfolio_dashboard phone off`.
 

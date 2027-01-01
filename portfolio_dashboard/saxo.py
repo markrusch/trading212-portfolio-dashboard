@@ -21,6 +21,8 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import requests
 
+from .readonly import NotAllowed, ReadOnlyApi
+
 HOSTS = {"live": ("https://live.logonvalidation.net", "https://gateway.saxobank.com/openapi"),
          "sim": ("https://sim.logonvalidation.net", "https://gateway.saxobank.com/sim/openapi")}
 CASH_ASSETS = {"Stock": "STOCK", "Etf": "ETF", "Etc": "ETF", "Etn": "ETF", "Fund": "ETF", "MutualFund": "ETF",
@@ -168,24 +170,18 @@ def login(store: TokenStore, redirect_url: str, wait: int = 300, open_url=webbro
 class SaxoClient:
     def __init__(self, store: TokenStore, environment: str, redirect_url: str | None = None, timeout: int = 30):
         self.base = HOSTS[environment][1]
-        self.store, self.redirect_url, self.timeout = store, redirect_url, timeout
+        self.api = ReadOnlyApi(self.base, lambda: {"Authorization": f"Bearer {store.access_token(redirect_url=redirect_url)}"}, timeout=timeout)
 
-    def _get(self, path: str, params: dict | None = None, retries: int = 3) -> dict:
-        url = path if path.startswith("http") else self.base + path
-        if urlparse(url)[:2] != urlparse(self.base)[:2]:
-            raise SaxoError("Refusing to send the Saxo token to another host")
-        for attempt in range(retries + 1):
-            token = self.store.access_token(redirect_url=self.redirect_url)
-            r = requests.get(url, params=params, headers={"Authorization": f"Bearer {token}"}, timeout=self.timeout, allow_redirects=False)
-            if r.status_code == 429 and attempt < retries:
-                time.sleep(min(5 * (attempt + 1), 20))
-                continue
-            if r.status_code == 401:
-                raise SaxoLoginNeeded("Saxo no longer accepts the sign-in (401)")
-            if r.status_code != 200:
-                raise SaxoError(f"Saxo answered {r.status_code} on {urlparse(url).path}")
-            return r.json()
-        raise SaxoError(f"Rate limited too often on {path}")
+    def _get(self, path: str, params: dict | None = None) -> dict:
+        try:
+            r = self.api.request("GET", path, params)
+        except NotAllowed as exc:
+            raise SaxoError(str(exc)) from exc
+        if r.status_code == 401:
+            raise SaxoLoginNeeded("Saxo no longer accepts the sign-in (401)")
+        if r.status_code != 200:
+            raise SaxoError(f"Saxo answered {r.status_code} on {urlparse(r.url).path}")
+        return r.json()
 
     def _all(self, path: str, params: dict, page: int = 500, max_pages: int = 100) -> list[dict]:
         rows, url, q = [], path, {**params, "$top": page, "$skip": 0}

@@ -170,15 +170,49 @@ def test_phone_off_ends_open_sessions(call):
     assert call("GET", "/api/bank", cookie=r.token).status == 401
 
 
-def test_the_phone_can_look_and_refresh_but_not_change_anything(call):
+def test_what_the_phone_may_not_do(call):
+    """Written out on purpose: a new address is closed to the phone unless this list is changed too."""
+    closed = {p for (m, p), r in server.ROUTES.items() if not r.phone}
+    assert closed == {"/api/saxo/login", "/api/agent/thread/delete", "/api/agent/report/delete", "/api/agent/memory/delete"}
     t = add(call)[1].token
-    for path in ("/api/agent/status", "/api/agent/threads", "/api/agent/file?thread=x&name=y", "/auth/none"):
-        assert call("GET", path, cookie=t).status == 404
-    for path in ("/api/agent/send", "/api/agent/memory/delete", "/api/changes/undo", "/api/saxo/login"):
+    for path in closed:
         assert call("POST", path, cookie=t).status == 404
+    for path in ("/auth/none", "/api/none", "/.env", "/api/agent/../../.env", "/api/agent/file?thread=../../..&name=.env"):
+        assert call("GET", path, cookie=t).status == 404
+
+
+def test_every_address_is_locked_and_refuses_other_sites(call):
+    t = add(call)[1].token
+    for method, path in server.ROUTES:
+        assert call(method, path).status == 401
+        if method == "POST":
+            for origin in ("https://evil.example", None):
+                assert call("POST", path, cookie=t, headers={"Origin": origin}).status == 403
     assert call("POST", "/api/refresh", cookie=t).status == 202
-    assert call("POST", "/api/refresh", cookie=t, headers={"Origin": "https://evil.example"}).status == 403
-    assert call("POST", "/api/refresh", cookie=t, headers={"Origin": None}).status == 403
+
+
+def test_questions_from_the_phone_are_counted(call, monkeypatch):
+    from portfolio_dashboard import agent as AG
+    asked = []
+    monkeypatch.setattr(AG, "api_key_present", lambda: True)
+    monkeypatch.setattr(AG, "agent_settings", lambda: {**AG.DEFAULTS, "phone_questions_per_day": 2})
+    monkeypatch.setattr(AG, "start_turn", lambda tid, text, snap, mode: asked.append((text, snap)) or type("T", (), {"id": "t1"}))
+    t = add(call)[1].token
+    big = {"x": "y" * 300_000}
+    assert call("POST", "/api/agent/send", {"message": "hello", "snapshot": big}, cookie=t).status == 202
+    assert asked == [("hello", big)]
+    assert call("POST", "/api/agent/send", {"message": "again"}, cookie=t).status == 202
+    r = call("POST", "/api/agent/send", {"message": "too many"}, cookie=t)
+    assert r.status == 429 and "limit" in r.text and len(asked) == 2
+    assert call("POST", "/api/agent/send", {"message": "not signed in"}).status == 401 and len(asked) == 2
+
+
+def test_pages_are_packed_for_the_phone(call):
+    import gzip
+    t = add(call)[1].token
+    c = call("GET", "/assets/app.js", cookie=t, headers={"Accept-Encoding": "gzip"})
+    assert c.headers["Content-Encoding"] == "gzip" and call("GET", "/assets/app.js", cookie=t).headers["Content-Encoding"] is None
+    assert int(c.headers["Content-Length"]) < 200_000
 
 
 def test_page_runs_only_its_own_scripts(call):

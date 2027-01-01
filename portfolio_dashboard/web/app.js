@@ -19,7 +19,7 @@
     set(k, v) { try { localStorage.setItem('pd:' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
   };
   const LIVE = !!window.__LIVE__;
-  const PHONE = !!window.__PHONE__; // view only, no research agent
+  const PHONE = !!window.__PHONE__; // the iPhone app: no broker sign-ins, no deleting
   let BK = null; // bank accounts: kept out of D, which the agent and the saved file are built from
   let D = null;
   let CCY = 'EUR';
@@ -1638,8 +1638,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
 
   // ------------------------------------------------------------------ app shell
   const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades, accounts: renderAccounts };
-  if (PHONE) { delete RENDER.agent; delete RENDER.ideas; }
-  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['accounts', 'savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]].map(([g, ks]) => [g, ks.filter(k => RENDER[k])]);
+  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['accounts', 'savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]];
   const NAV_IC = { // 20px line icons
     overview: 'M3 10.5 10 4l7 6.5M5 9v7h10V9', trades: 'M4 7h11l-3-3M16 13H5l3 3', holdings: 'M3 4h8v6H3zM13 4h4v6h-4zM3 12h5v4H3zM10 12h7v4h-7z', performance: 'M3 15l4.5-5 3.5 3 6-8M13 5h4v4',
     countries: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14', risk: 'M10 3l7 13H3zM10 8v4M10 14v.1', factors: 'M4 4v12M10 4v12M16 4v12M2.5 8h3M8.500 12h3M14.500 7h3', quant: 'M3 16c4 0 4-11 7-11s3 11 7 11',
@@ -1647,7 +1646,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     savings: 'M3 8h14v8H3zM3 8l10-4v4M13.500 12h.1', activity: 'M3 10h3l2-5 4 10 2-5h3', agent: 'M4 4h12v9H9l-4 3v-3H4zM8 8.500h.1M12 8.500h.1', ideas: 'M7 13a5 5 0 1 1 6 0v1.500H7zM8 17h4', method: 'M5 3h10v14H5zM8 7h4M8 10h4', more: 'M4 10h.1M10 10h.1M16 10h.1' };
   const navIcon = k => `<svg class="ni" viewBox="0 0 20 20" aria-hidden="true"><path d="${NAV_IC[k]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const pageKey = k => { const i = Object.keys(RENDER).indexOf(k); return k === 'trades' ? 'P' : i < 10 ? String((i + 1) % 10) : ''; };
-  const DOCK = PHONE ? ['overview', 'holdings', 'accounts', 'trades'] : ['overview', 'trades', 'holdings', 'agent'];
+  const DOCK = PHONE ? ['overview', 'holdings', 'accounts', 'agent'] : ['overview', 'trades', 'holdings', 'agent'];
   function buildShell() {
     $('#pages').innerHTML = Object.keys(RENDER).map(k => `<section class="tab" data-tab="${k}" aria-label="${TAB_LABELS[k]}"></section>`).join('');
     $('#nav-tabs').innerHTML = `<i class="nav-thumb" aria-hidden="true"></i>` + NAV.map(([g, ks]) => `<div class="ng" role="group" aria-label="${g || 'Start'}">${ks.map(k => `<a href="#${k}" data-tab="${k}" title="${TAB_HINTS[k]}${pageKey(k) ? ` (${pageKey(k)})` : ''}">${TAB_LABELS[k]}<em data-badge="${k}" hidden></em></a>`).join('')}</div>`).join('');
@@ -1868,8 +1867,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     const items = [
       ...NAV.flatMap(x => x[1]).map(k => ({ group: 'Pages', label: TAB_LABELS[k], sub: TAB_HINTS[k], svg: navIcon(k), key: pageKey(k), run: () => { location.hash = k; } })),
       ...[...D.holdings].sort((x, y) => y.value - x.value).map(h => ({ group: 'Holdings', label: fullName(h), sub: `${h.ticker}, ${F.money(h.value)}, ${F.pct(h.weight)} of holdings, ${F.pct(h.pnl_pct, 1, true)} on cost`, ic: String(h.ticker || h.symbol || '?').replace(/[a-z]?_EQ$/, '').slice(0, 4), run: () => openHolding(h.symbol) })),
-      ...(PHONE ? [] : [{ group: 'Agent', label: 'Open the research agent', sub: 'Research with memory, fundamentals and quant combined', ic: 'AI', key: 'A', run: () => { location.hash = 'agent'; } },
-      { group: 'Agent', label: 'Ask for this month’s trade ideas', sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(AG_PROMPTS[0][1]) }]),
+      { group: 'Agent', label: 'Open the research agent', sub: 'Research with memory, fundamentals and quant combined', ic: 'AI', key: 'A', run: () => { location.hash = 'agent'; } },
+      { group: 'Agent', label: 'Ask for this month’s trade ideas', sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(AG_PROMPTS[0][1]) },
       { group: 'Actions', label: S.privacy ? 'Show amounts' : 'Blur amounts', sub: 'Hide euro figures for screen sharing', ic: '◌', key: 'H', run: togglePrivacy },
       { group: 'Actions', label: 'Switch theme', sub: `Now ${S.theme}; cycles light, dark, auto`, ic: '◐', key: 'T', run: cycleTheme },
       { group: 'Actions', label: 'Refresh data', sub: LIVE ? 'Fetch the latest from Trading 212' : 'Opens the live dashboard', ic: '↻', key: 'R', run: () => refresh() },
@@ -1887,7 +1886,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
       shown = items.filter(it => terms.every(tm => (it.label + ' ' + it.sub + ' ' + it.group).toLowerCase().includes(tm)));
       if (!terms.length) shown = shown.filter(it => it.group !== 'Benchmark');
-      const qq = q.value.trim(); if (qq.length >= 3 && !PHONE) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
+      const qq = q.value.trim(); if (qq.length >= 3) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
       sel = Math.min(sel, Math.max(shown.length - 1, 0));
       let g = null;
       list.innerHTML = shown.length ? shown.map((it, i) => `${it.group !== g ? `<div class="palette-group">${esc((g = it.group))}</div>` : ''}<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="pi-ic">${it.svg || esc(it.ic)}</span><span style="min-width:0"><div>${esc(it.label)}</div><div class="pi-sub">${esc(it.sub)}</div></span>${it.key ? `<kbd>${esc(it.key)}</kbd>` : ''}</div>`).join('')
@@ -1963,12 +1962,12 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       if (e.key === 'r' || e.key === 'R') refresh();
       if (e.key === 'h' || e.key === 'H') togglePrivacy();
       if (e.key === 't' || e.key === 'T') cycleTheme();
-      if (!PHONE && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); }
+      if (e.key === 'a' || e.key === 'A') { e.preventDefault(); location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); }
       const n = +e.key; if (e.key >= '0' && e.key <= '9') location.hash = Object.keys(RENDER)[n === 0 ? 9 : n - 1];
     });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { themeReset(); if (S.theme === 'auto') render(); });
     setInterval(setStatus, 30000);
-    applyTheme(); applyAuto(); applyPrivacy(); if (!PHONE) agentInit();
+    applyTheme(); applyAuto(); applyPrivacy(); agentInit();
 
     const embedded = JSON.parse($('#report-data').textContent || 'null');
     if (embedded) { setData(embedded, $('#report-data').textContent); return; }

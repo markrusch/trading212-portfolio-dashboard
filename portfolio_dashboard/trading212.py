@@ -10,6 +10,10 @@ from pathlib import Path
 
 import requests
 
+from .readonly import ReadOnlyApi
+
+EXPORTS = "/api/v0/history/exports"
+
 
 class Trading212Error(RuntimeError):
     pass
@@ -21,33 +25,25 @@ class Trading212Client:
             raise Trading212Error("TRADING_212_API_KEY is missing from .env")
         self.base = f"https://{environment}.trading212.com"
         self.timeout = timeout
-        self.session = requests.Session()
-        if api_secret:
-            token = base64.b64encode(f"{api_key}:{api_secret}".encode()).decode()
-            self.session.headers["Authorization"] = f"Basic {token}"
-        else:  # legacy key-only header
-            self.session.headers["Authorization"] = api_key
+        # a key without a secret is the older kind, sent as it is
+        token = "Basic " + base64.b64encode(f"{api_key}:{api_secret}".encode()).decode() if api_secret else api_key
+        self.api = ReadOnlyApi(self.base, lambda: {"Authorization": token}, allow=(f"POST {EXPORTS}",), timeout=timeout, retries=4, longest_wait=65)
 
-    def _get(self, path: str, params: dict | None = None, retries: int = 4):
-        url = path if path.startswith("http") else self.base + path
-        for attempt in range(retries + 1):
-            r = self.session.get(url, params=params, timeout=self.timeout)
-            if r.status_code == 429 and attempt < retries:
-                reset = r.headers.get("x-ratelimit-reset")
-                wait = float(reset) - time.time() + 0.5 if reset else 5 * (attempt + 1)
-                time.sleep(min(max(wait, 1.0), 65))
-                continue
-            if r.status_code == 401:
-                raise Trading212Error(
-                    "Trading 212 rejected the credentials (401). Check TRADING_212_API_KEY and "
-                    "TRADING_212_API_SECRET in .env, and that the key belongs to the "
-                    f"'{self.base.split('//')[1].split('.')[0]}' environment."
-                )
-            if r.status_code == 403:
-                raise Trading212Error(f"API key lacks a permission scope (403): {r.text[:300]}")
-            r.raise_for_status()
-            return r.json()
-        raise Trading212Error(f"Rate limited too often on {path}")
+    def _get(self, path: str, params: dict | None = None):
+        r = self.api.request("GET", path, params)
+        if r.status_code == 401:
+            raise Trading212Error(
+                "Trading 212 rejected the credentials (401). Check TRADING_212_API_KEY and "
+                "TRADING_212_API_SECRET in .env, and that the key belongs to the "
+                f"'{self.base.split('//')[1].split('.')[0]}' environment."
+            )
+        if r.status_code == 403:
+            raise Trading212Error(f"API key lacks a permission scope (403): {r.text[:300]}")
+        if r.status_code == 429:
+            raise Trading212Error(f"Rate limited too often on {path}")
+        if r.status_code != 200:
+            raise Trading212Error(f"Trading 212 answered {r.status_code} on {path.split('?')[0]}")
+        return r.json()
 
     # --- core endpoints -------------------------------------------------
     def account_summary(self) -> dict:
@@ -116,7 +112,7 @@ class Trading212Client:
                 "timeFrom": start.strftime("%Y-%m-%dT%H:%M:%SZ"), "timeTo": end.strftime("%Y-%m-%dT%H:%M:%SZ")}
         deadline = time.time() + max_wait
         while True:
-            r = self.session.post(self.base + "/api/v0/history/exports", json=body, timeout=self.timeout)
+            r = self.api.request("POST", EXPORTS, body=body)
             if r.status_code == 200:
                 rid = r.json()["reportId"]
                 break
@@ -125,7 +121,7 @@ class Trading212Client:
             time.sleep(20)
         while time.time() < deadline:
             time.sleep(5)
-            lr = self.session.get(self.base + "/api/v0/history/exports", timeout=self.timeout)
+            lr = self.api.request("GET", EXPORTS)
             if lr.status_code != 200:
                 continue
             mine = [x for x in lr.json() if x.get("reportId") == rid]

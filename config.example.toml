@@ -60,6 +60,7 @@ effort = "high"                  # low / medium / high / xhigh / max: depth of r
 max_steps = 30                   # max model calls per question
 max_cost_per_turn_usd = 3.0      # the agent is told to wrap up at 80% and stopped at 120% of this
 max_tokens = 32000
+phone_questions_per_day = 10     # limit for questions asked from the iPhone app; 0 turns them off
 web_search = true                # web search and page reading
 
 # Force a Trading 212 ticker to a Yahoo Finance symbol when automatic matching picks the wrong listing.

@@ -9,7 +9,7 @@ import pytest
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
-from portfolio_dashboard import bank, config
+from portfolio_dashboard import bank, config, readonly
 
 TODAY = date(2026, 12, 20)
 SET = SimpleNamespace(spending_overrides={}, own_transfers=["M. Example"])
@@ -74,7 +74,7 @@ def api(monkeypatch, tmp_path):
     pem.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     bank.setup("11111111-2222-3333-4444-555555555555", pem, "https://localhost/bank")
     fake = Api(key)
-    monkeypatch.setattr(bank.requests, "request", fake)
+    monkeypatch.setattr(readonly.requests.Session, "request", lambda self, method, url, **kw: fake(method, url, **kw))
     return fake
 
 

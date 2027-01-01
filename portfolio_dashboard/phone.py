@@ -1,10 +1,11 @@
-"""The dashboard on your iPhone: view only, over your own private network, locked with Face ID.
+"""The dashboard on your iPhone, over your own private network, locked with Face ID.
 
 Three separate things have to be right before any figure is sent:
   1. The request comes through Tailscale, from your own login. Nothing is open to the internet: this server listens on this
      computer only, and Tailscale Serve passes on requests from devices you signed in yourself.
   2. The phone unlocks a passkey with Face ID. A passkey can only be added with a code shown on this computer.
-  3. The page asked for is on the short list below. The research agent, settings and sign-ins are not on it.
+  3. What is asked for is marked for the phone in server.ROUTES. Deleting for good and signing in to a broker are not. Questions to
+     the research agent cost money, so the phone has a daily limit.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from .config import private_dir, write_private
-from .payload import WEB, asset, render_app
+from .payload import WEB
 from .server import Handler
 
 log = logging.getLogger("dashboard.phone")
@@ -33,16 +34,27 @@ ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
 COOKIE = "__Host-pd"
 OPEN = {"/login": ("login.html", "text/html"), "/login.js": ("login.js", "text/javascript"), "/icon-180.png": ("icon-180.png", "image/png"),
         "/icon-512.png": ("icon-512.png", "image/png"), "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json")}
-READ = {"/", "/index.html", "/api/report", "/api/bank", "/api/status", "/api/plan"}
+ASK, ASK_BYTES = "/api/agent/send", 1_000_000      # a question carries the trade analysis shown on the page
 _lock = threading.RLock()
 _sessions: dict[str, dict] = {}
 _challenges: dict[str, tuple[float, bytes]] = {}
 
 
 # ---------------------------------------------------------------- settings on disk
+_cache: tuple[tuple, str] | None = None
+
+
 def load() -> dict:
+    """Read on every request, so it is only read from disk again when the file changed (also by the command line)."""
+    global _cache
+    p = private_dir() / "phone.json"
     try:
-        d = json.loads((private_dir() / "phone.json").read_text(encoding="utf-8"))
+        st = p.stat()
+        stamp = (str(p), st.st_mtime_ns, st.st_size, st.st_ino)
+        hit = _cache
+        if hit is None or hit[0] != stamp:
+            hit = _cache = (stamp, p.read_text(encoding="utf-8"))
+        d = json.loads(hit[1])
         return d if isinstance(d, dict) else {}
     except (OSError, ValueError):
         return {}
@@ -195,36 +207,28 @@ def signed_in(token: str) -> bool:
         return True
 
 
+# ---------------------------------------------------------------- questions to the agent
+def may_ask(limit: int) -> bool:
+    """Count a question asked from the phone, unless today's limit is reached."""
+    from datetime import date
+    with _lock:
+        d, today = load(), date.today().isoformat()
+        n = (d.get("asked") or {}).get(today, 0)
+        if n >= limit:
+            return False
+        save({**d, "asked": {today: n + 1}})
+        return True
+
+
 # ---------------------------------------------------------------- web server
-_page: tuple[str, bytes, str] | None = None
-
-
-def page() -> tuple[bytes, str]:
-    """The dashboard page and a policy that lets only its own scripts run and talk only to this server, so text from a bank
-    payment or a news item could not run as code or send anything out."""
-    html = render_app(None, live=True, phone=True)
-    inline = re.findall(r"<script>(.*?)</script>", html, flags=re.S)
-    ok = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'" for s in inline)
-    return html.encode(), POLICY.replace("script-src 'self'", f"script-src 'self' {ok}")
-
-
-POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; "
-          "worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-
-
 class PhoneHandler(Handler):
-    server_version = "Dashboard"
-    sys_version = ""
     timeout = 30
-    policy = POLICY
+    phone = True
+    compress = True
+    biggest = 64_000
     cookie: str | None = None
 
     def end_headers(self):
-        self.send_header("Content-Security-Policy", self.policy)
-        self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
-        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
         if self.cookie is not None:
             self.send_header("Set-Cookie", f"{COOKIE}={self.cookie}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age={LONGEST if self.cookie else 0}")
         super().end_headers()
@@ -249,61 +253,61 @@ class PhoneHandler(Handler):
         return ""
 
     def _body(self) -> dict:
-        try:
-            n = int(self.headers.get("Content-Length") or 0)
-        except ValueError:
-            n = 0
-        if n > 64_000:
+        size = self.headers.get("Content-Length") or "0"
+        if not size.isdecimal() or int(size) > self.biggest:
             self.close_connection = True
-            return {}
         return super()._body()
 
     def do_GET(self):
         if not self._host_ok():
-            return self._send(403, b"forbidden", "text/plain")
-        path = self.path.split("?")[0]
+            return self._error(403, "forbidden")
+        path = self.path.partition("?")[0]
         if path in OPEN:
             name, kind = OPEN[path]
             return self._send(200, (WEB / name).read_bytes(), kind)
         if not signed_in(self._token()):
             if path in ("/", "/index.html"):
-                self.send_response(302)
-                self.send_header("Location", "/login")
-                self.send_header("Content-Length", "0")
-                self.send_header("Cache-Control", "no-store")
-                return self.end_headers()
-            return self._json(401, {"error": "locked"})
+                return self._send(302, b"", "text/plain", extra={"Location": "/login"})
+            return self._error(401, "locked")
         if path == "/auth/ping":
             return self._json(200, {"ok": True})
-        if path in ("/", "/index.html"):
-            body, self.policy = page()
-            return self._send(200, body, "text/html")
-        if path in READ or path.startswith("/assets/"):
-            return super().do_GET()
-        self._send(404, b"not found", "text/plain")
+        super().do_GET()
 
     def do_HEAD(self):
         self._send(405, b"", "text/plain")
 
     def do_POST(self):
-        path = self.path.split("?")[0]
-        if path == "/api/refresh" and self._host_ok() and signed_in(self._token()):
-            return super().do_POST()
+        path = self.path.partition("?")[0]
+        mine = self._host_ok() and signed_in(self._token())
+        if mine and path == ASK:
+            self.biggest = ASK_BYTES        # only after Face ID
         body = self._body()
         if not self._host_ok() or not self._post_ok():
-            return self._send(403, b"forbidden", "text/plain")
+            return self._error(403, "forbidden")
+        if path.startswith("/auth/"):
+            return self._auth(path, body)
+        if not mine:
+            return self._error(401, "locked")
+        if path == ASK:
+            from .agent import agent_settings
+            limit = int(agent_settings()["phone_questions_per_day"])
+            if not may_ask(limit):
+                return self._error(429, f"You have asked {limit} questions from your phone today, which is the limit you set. Ask on your computer, or try again tomorrow.")
+        self._run("POST", path, body)
+
+    def _auth(self, path: str, body: dict):
         if path == "/auth/login-options":
             if not load().get("passkeys"):
-                return self._json(409, {"error": "No phone has been added yet. Add this one with a code from your computer."})
+                return self._error(409, "No phone has been added yet. Add this one with a code from your computer.")
             return self._send(200, login_options().encode())
         if path == "/auth/enrol-options":
             if not _code_ok(str(body.get("code") or "")[:40]):
-                return self._json(403, {"error": "That code is not right, or it has expired. Run the phone command again for a new one."})
+                return self._error(403, "That code is not right, or it has expired. Run the phone command again for a new one.")
             return self._send(200, enrol_options().encode())
         if path in ("/auth/login", "/auth/enrol"):
             token = (login if path == "/auth/login" else enrol)(body)
             if not token:
-                return self._json(403, {"error": "That did not work. Please try again."})
+                return self._error(403, "That did not work. Please try again.")
             self.cookie = token
             return self._json(200, {"ok": True})
         if path == "/auth/lock":
@@ -311,7 +315,7 @@ class PhoneHandler(Handler):
                 _sessions.pop(_hash(self._token()), None)
             self.cookie = ""
             return self._json(200, {"ok": True})
-        self._send(404 if signed_in(self._token()) else 401, b"", "text/plain")
+        self._error(404, "not found")
 
 
 def start(port: int = PORT) -> ThreadingHTTPServer | None:

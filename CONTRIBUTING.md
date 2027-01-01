@@ -22,3 +22,9 @@ The Trading 212 and Saxo clients stay read-only: pull requests that place or cha
 | `server.py`, `web/` | Local server and front end (no build step) |
 | `agent.py`, `*_tools.py` | Research agent and its tools |
 | `demo.py` | Fictional account for `--demo` and the tests |
+
+## How the back end fits together
+
+- **Reading a broker or bank:** use `readonly.ReadOnlyApi`. Whatever has to be sent besides GET goes on its `allow` list. Orders, payments and transfers never do.
+- **Answering the page:** declare the address in `server.py` with `@route(method, path, phone=...)`, return an object and raise `Refused` for an error. Opening an address to the phone also means changing the list in `tests/test_phone.py`.
+- **Private data:** bank data, keys and passkeys go in `config.private_dir()`, never in the report, which feeds the email, the saved file and the agent.

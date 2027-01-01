@@ -53,7 +53,7 @@ def files_dir() -> Path:
 
 
 DEFAULTS = {"model": "claude-opus-5-5", "effort": "high", "max_steps": 30, "max_cost_per_turn_usd": 3.0,
-            "max_tokens": 32000, "web_search": True}
+            "max_tokens": 32000, "web_search": True, "phone_questions_per_day": 10}
 # $ per million tokens: input, output, cache write (5 min), cache read
 PRICES = {"claude-opus-5-5": (4.0, 20.0, 5.0, 0.20), "claude-fable-5-2": (8.0, 40.0, 10.0, 0.20),
           "claude-sonnet-5-5": (2.0, 10.0, 2.5, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01)}
@@ -386,15 +386,29 @@ def get_thread(tid: str | None) -> Thread:
         return t
 
 
+_heads: dict[str, tuple[tuple, dict]] = {}     # file name: (when it changed, what the list shows)
+
+
 def list_threads() -> list[dict]:
-    out = []
-    for p in sorted(threads_dir().glob("*.json"), key=lambda x: x.stat().st_mtime, reverse=True)[:100]:
+    """The latest conversations. Files hold whole conversations, so each is only read again after it changed."""
+    def stamp(p):
         try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-            out.append({"id": d["id"], "title": d.get("title"), "updated": d.get("updated"), "cost_usd": round(d.get("usage", {}).get("cost_usd", 0), 3),
-                        "running": bool(_threads.get(d["id"]) and _threads[d["id"]].running), "last": d.get("last") or {}})
-        except Exception:
-            continue
+            st = p.stat()
+            return st.st_mtime_ns, st.st_size
+        except OSError:
+            return 0, 0
+    out = []
+    for when, p in sorted(((stamp(p), p) for p in threads_dir().glob("*.json")), key=lambda x: x[0], reverse=True)[:100]:
+        hit = _heads.get(str(p))
+        if not hit or hit[0] != when:
+            try:
+                d = json.loads(p.read_text(encoding="utf-8"))
+                hit = _heads[str(p)] = (when, {"id": d["id"], "title": d.get("title"), "updated": d.get("updated"),
+                                               "cost_usd": round(d.get("usage", {}).get("cost_usd", 0), 3), "last": d.get("last") or {}})
+            except Exception:
+                continue
+        t = _threads.get(hit[1]["id"])
+        out.append({**hit[1], "running": bool(t and t.running)})
     return out
 
 
