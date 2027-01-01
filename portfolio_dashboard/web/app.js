@@ -19,13 +19,15 @@
     set(k, v) { try { localStorage.setItem('pd:' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
   };
   const LIVE = !!window.__LIVE__;
+  const PHONE = !!window.__PHONE__; // view only, no research agent
+  let BK = null; // bank accounts: kept out of D, which the agent and the saved file are built from
   let D = null;
   let CCY = 'EUR';
   const S = {
     tab: 'overview', bench: null, heroMode: store.get('heroMode', 'value'), mapBy: store.get('mapBy', 'day_ret'),
     ovRange: store.get('ovRange', '1Y'), ovView: store.get('ovView', 'value'), savRange: store.get('savRange', '1Y'),
     savFirst: store.get('savFirst', false), // include the first month (initial deposit) in savings analytics
-    sBucket: 'all', sSearch: '', sLimit: 60, labWin: '3Y', lab: null, range: store.get('range', '1Y'), perfMode: store.get('perfMode', 'account'),
+    sBucket: 'all', bLimit: 40, sSearch: '', sLimit: 60, labWin: '3Y', lab: null, range: store.get('range', '1Y'), perfMode: store.get('perfMode', 'account'),
     riskMode: store.get('riskMode', 'holdings'), riskWin: store.get('riskWin', '1Y'), conf: store.get('conf', 0.95),
     horizon: store.get('horizon', 1), model: 'FF5 + Momentum', mapMetric: 'weight',
     hSearch: '', hBroker: 'all', hView: 'overview', hSort: { key: 'value', dir: -1 }, tSearch: '', tSide: 'all', tLimit: 60,
@@ -1607,16 +1609,45 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     const L = [...D.holdings].sort((x, y) => y.value - x.value).map(h => h.symbol || h.ticker); const i = L.indexOf($('#drawer').dataset.sym); if (i >= 0) openHolding(L[(i + k + L.length) % L.length]);
   }
 
+
+  // ------------------------------------------------------------------ ACCOUNTS
+  function renderAccounts(el) {
+    const t = T(); const b = BK; const inv = D.account.total_value;
+    if (!b || !b.linked) {
+      el.innerHTML = card('Bank accounts', `<p>${!LIVE ? 'Bank accounts are shown in the live dashboard only. They are never saved in this file.' : b ? 'No bank is linked yet. On your computer, run <code>python -m portfolio_dashboard bank setup</code>, then <code>bank link Rabobank</code>.' : 'Your bank accounts could not be read from the dashboard server.'}</p>`); return;
+    }
+    const net = b.total + inv; const ms = b.months.filter(m => m.full).slice(-12); const avg = k => (ms.length ? sum(ms.map(m => m[k])) / ms.length : NaN);
+    const buckets = {}; ms.forEach(m => Object.entries(m.buckets).forEach(([k, v]) => { buckets[k] = (buckets[k] || 0) + v; }));
+    const top = Object.entries(buckets).sort((x, y) => y[1] - x[1]).slice(0, 8); const most = top.length ? top[0][1] : 1;
+    const stat = a => (a.ended ? '<span class="badge-s warn">Approve again</span>' : a.error ? `<span class="badge-s warn">${esc(a.error)}</span>` : a.days_left < 14 ? `<span class="badge-s warn">${a.days_left} days of access left</span>` : a.as_of ? `<span class="tk">${F.ago(a.as_of)}</span>` : '<span class="tk">Not read yet</span>');
+    const row = (name, sub, value, right) => `<div class="acc-row"><div><b>${name}</b><div class="tk">${sub}</div></div><div class="acc-v"><b>${F.money(value)}</b><div>${right}</div></div></div>`;
+    const kinds = { in: 'Money in', out: '', own: 'Between own accounts' };
+    el.innerHTML = `<div class="kpis">
+        ${kpi('Net worth', F.money(net), `Investments ${F.money(inv)}, banks ${F.money(b.total)}${b.complete ? '' : ', not every account could be read'}`)}
+        ${kpi('Money in per month', F.money(avg('in')), ms.length ? `Average of ${ms.length} full months` : 'No full month yet')}
+        ${kpi('Money out per month', F.money(avg('out')), 'Your share, without transfers to yourself')}
+      </div><div class="gap"></div>
+      <div class="grid g2">
+        ${card('Accounts', `<div class="acc">${b.accounts.map(a => row(esc(a.label), `${esc(a.bank)} ··${esc(a.last4)}${a.joint ? `, joint: ${F.pct(a.share, 0)} of ${F.money(a.full)} is yours` : ''}`, a.value, stat(a))).join('')}${(D.brokers || []).length ? brokerList().map(x => row(esc(x.name), 'Investments', x.value, '')).join('') : row('Investments', '', inv, '')}</div>`)}
+        ${card('Where the money goes', top.length ? `<div class="acc">${top.map(([k, v]) => `<div class="acc-b"><span>${esc(k)}</span><b>${F.money(v / ms.length)}</b><i style="width:${(v / most * 100).toFixed(1)}%;background:${t.s[0]}"></i></div>`).join('')}</div>` : '<p class="mut">No payments read yet.</p>', 'Bank payments, average per month')}
+      </div><div class="gap"></div>
+      ${card('Payments', b.payments.length ? `<div class="acc">${b.payments.slice(0, S.bLimit).map(p => `<div class="acc-row"><div><b>${esc(p.name)}</b><div class="tk">${F.date(p.date)}, ${esc(p.account)}${p.bucket || kinds[p.kind] ? ', ' + esc(p.bucket || kinds[p.kind]) : ''}</div></div><div class="acc-v ${p.kind === 'own' ? 'mut' : p.value > 0 ? 'pos' : ''}">${F.money(p.value, 2, true)}</div></div>`).join('')}</div>${b.payments.length > S.bLimit ? '<button class="btn" id="acc-more" style="margin-top:12px">Show more</button>' : ''}` : '<p class="mut">No payments read yet.</p>', 'Your share of each payment')}
+      <p class="note">Banks are read at most every six hours. Payments with your Trading 212 card are on the Savings page and are not repeated here. Bank data never goes to the research agent, the daily email or the saved dashboard file.</p>`;
+    const more = $('#acc-more', el); if (more) more.addEventListener('click', () => { S.bLimit += 60; render(); });
+  }
+
   // ------------------------------------------------------------------ app shell
-  const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades };
-  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]];
+  const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades, accounts: renderAccounts };
+  if (PHONE) { delete RENDER.agent; delete RENDER.ideas; }
+  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['accounts', 'savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]].map(([g, ks]) => [g, ks.filter(k => RENDER[k])]);
   const NAV_IC = { // 20px line icons
     overview: 'M3 10.5 10 4l7 6.5M5 9v7h10V9', trades: 'M4 7h11l-3-3M16 13H5l3 3', holdings: 'M3 4h8v6H3zM13 4h4v6h-4zM3 12h5v4H3zM10 12h7v4h-7z', performance: 'M3 15l4.5-5 3.5 3 6-8M13 5h4v4',
     countries: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14', risk: 'M10 3l7 13H3zM10 8v4M10 14v.1', factors: 'M4 4v12M10 4v12M16 4v12M2.5 8h3M8.500 12h3M14.500 7h3', quant: 'M3 16c4 0 4-11 7-11s3 11 7 11',
+    accounts: 'M3 8l7-4 7 4H3zM5 8v6M10 8v6M15 8v6M3 16h14',
     savings: 'M3 8h14v8H3zM3 8l10-4v4M13.500 12h.1', activity: 'M3 10h3l2-5 4 10 2-5h3', agent: 'M4 4h12v9H9l-4 3v-3H4zM8 8.500h.1M12 8.500h.1', ideas: 'M7 13a5 5 0 1 1 6 0v1.500H7zM8 17h4', method: 'M5 3h10v14H5zM8 7h4M8 10h4', more: 'M4 10h.1M10 10h.1M16 10h.1' };
   const navIcon = k => `<svg class="ni" viewBox="0 0 20 20" aria-hidden="true"><path d="${NAV_IC[k]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const pageKey = k => { const i = Object.keys(RENDER).indexOf(k); return k === 'trades' ? 'P' : i < 10 ? String((i + 1) % 10) : ''; };
-  const DOCK = ['overview', 'trades', 'holdings', 'agent'];
+  const DOCK = PHONE ? ['overview', 'holdings', 'accounts', 'trades'] : ['overview', 'trades', 'holdings', 'agent'];
   function buildShell() {
     $('#pages').innerHTML = Object.keys(RENDER).map(k => `<section class="tab" data-tab="${k}" aria-label="${TAB_LABELS[k]}"></section>`).join('');
     $('#nav-tabs').innerHTML = `<i class="nav-thumb" aria-hidden="true"></i>` + NAV.map(([g, ks]) => `<div class="ng" role="group" aria-label="${g || 'Start'}">${ks.map(k => `<a href="#${k}" data-tab="${k}" title="${TAB_HINTS[k]}${pageKey(k) ? ` (${pageKey(k)})` : ''}">${TAB_LABELS[k]}<em data-badge="${k}" hidden></em></a>`).join('')}</div>`).join('');
@@ -1695,7 +1726,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     if (m.demo) msgs.push('Demo mode: sample portfolio, not your Trading 212 account.');
     if (!LIVE) msgs.push('Snapshot from ' + new Date(m.generated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Run “python -m portfolio_dashboard serve” for live data.');
     const sx = (D.brokers || []).find(b => b.name === 'Saxo' && b.status !== 'ok');
-    const sxMsg = sx ? `<div>${sx.status === 'saved' ? `Your Saxo sign-in has lapsed. Showing its positions of ${F.date(sx.as_of)} at current prices.` : 'Saxo is not connected, so it is missing from these numbers.'}${LIVE ? ' <button class="btn ghost" id="saxo-login">Sign in to Saxo</button>' : ''}</div>` : '';
+    const sxMsg = sx ? `<div>${sx.status === 'saved' ? `Your Saxo sign-in has lapsed. Showing its positions of ${F.date(sx.as_of)} at current prices.` : 'Saxo is not connected, so it is missing from these numbers.'}${PHONE ? ' Sign in on your computer.' : LIVE ? ' <button class="btn ghost" id="saxo-login">Sign in to Saxo</button>' : ''}</div>` : '';
     banner.hidden = !msgs.length && !sxMsg; banner.innerHTML = msgs.map(x => `<div>${esc(x)}</div>`).join('') + sxMsg;
     const sb = $('#saxo-login'); if (sb) sb.addEventListener('click', saxoLogin);
   }
@@ -1741,9 +1772,11 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
   const early = k => { const p = window[k]; window[k] = null; return p; }; // requests the page started before this script ran
   async function loadReport() {
     const plan = (early('__PLAN__') || fetch('/api/plan', { cache: 'no-store' })).then(r => r.json()).catch(() => null);
+    const bank = fetch('/api/bank', { cache: 'no-store' }).then(r => (r.ok ? r.json() : null)).catch(() => null);
     const r = await (early('__REPORT__') || fetch('/api/report', { cache: 'no-store' }));
     if (r.status !== 200) return false;
     const text = await r.text(); const data = JSON.parse(text);
+    BK = await bank;
     const p = await plan; if (p) { data.plan = p.plan; data.changes = p.changes; } // else keep the plan from the report
     setData(data, text); return true;
   }
@@ -1825,8 +1858,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
   function togglePrivacy() { S.privacy = !S.privacy; store.set('privacy', S.privacy); applyPrivacy(); }
 
   // command palette & shortcut help ---------------------------------------------
-  const TAB_LABELS = { overview: 'Overview', holdings: 'Holdings', performance: 'Performance', risk: 'Risk', factors: 'Factors', quant: 'Quant', agent: 'Agent', countries: 'Countries', savings: 'Savings', activity: 'Activity', ideas: 'Ideas', method: 'Method', trades: 'Trades' };
-  const TAB_HINTS = { overview: 'Account value, what to do next, today’s moves', holdings: 'Every position, weights and P/L', performance: 'Returns against the benchmark', risk: 'Volatility, drawdowns, stress tests', factors: 'Fama-French factor loadings', quant: 'Next trades, risk models, optimiser, projection', agent: 'Research agent with memory (Claude)', countries: 'Look-through country and currency exposure', savings: 'Deposits, spending and net saving', activity: 'Orders, dividends and transfers', ideas: 'Suggestions and the portfolio lab', method: 'How every number is calculated', trades: 'This month’s orders and the plan after it' };
+  const TAB_LABELS = { overview: 'Overview', holdings: 'Holdings', performance: 'Performance', risk: 'Risk', factors: 'Factors', quant: 'Quant', agent: 'Agent', countries: 'Countries', savings: 'Savings', activity: 'Activity', ideas: 'Ideas', method: 'Method', trades: 'Trades', accounts: 'Accounts' };
+  const TAB_HINTS = { overview: 'Account value, what to do next, today’s moves', holdings: 'Every position, weights and P/L', performance: 'Returns against the benchmark', risk: 'Volatility, drawdowns, stress tests', factors: 'Fama-French factor loadings', quant: 'Next trades, risk models, optimiser, projection', agent: 'Research agent with memory (Claude)', countries: 'Look-through country and currency exposure', savings: 'Deposits, spending and net saving', activity: 'Orders, dividends and transfers', ideas: 'Suggestions and the portfolio lab', method: 'How every number is calculated', trades: 'This month’s orders and the plan after it', accounts: 'Net worth, bank balances and payments' };
   function closeModal() { const r = $('#modal-root'); if (r.firstChild) { r.innerHTML = ''; if (lastFocus) lastFocus.focus(); return true; } return false; }
   let lastFocus = null;
   function openPalette(prefill = '') {
@@ -1835,8 +1868,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     const items = [
       ...NAV.flatMap(x => x[1]).map(k => ({ group: 'Pages', label: TAB_LABELS[k], sub: TAB_HINTS[k], svg: navIcon(k), key: pageKey(k), run: () => { location.hash = k; } })),
       ...[...D.holdings].sort((x, y) => y.value - x.value).map(h => ({ group: 'Holdings', label: fullName(h), sub: `${h.ticker}, ${F.money(h.value)}, ${F.pct(h.weight)} of holdings, ${F.pct(h.pnl_pct, 1, true)} on cost`, ic: String(h.ticker || h.symbol || '?').replace(/[a-z]?_EQ$/, '').slice(0, 4), run: () => openHolding(h.symbol) })),
-      { group: 'Agent', label: 'Open the research agent', sub: 'Research with memory, fundamentals and quant combined', ic: 'AI', key: 'A', run: () => { location.hash = 'agent'; } },
-      { group: 'Agent', label: 'Ask for this month’s trade ideas', sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(AG_PROMPTS[0][1]) },
+      ...(PHONE ? [] : [{ group: 'Agent', label: 'Open the research agent', sub: 'Research with memory, fundamentals and quant combined', ic: 'AI', key: 'A', run: () => { location.hash = 'agent'; } },
+      { group: 'Agent', label: 'Ask for this month’s trade ideas', sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(AG_PROMPTS[0][1]) }]),
       { group: 'Actions', label: S.privacy ? 'Show amounts' : 'Blur amounts', sub: 'Hide euro figures for screen sharing', ic: '◌', key: 'H', run: togglePrivacy },
       { group: 'Actions', label: 'Switch theme', sub: `Now ${S.theme}; cycles light, dark, auto`, ic: '◐', key: 'T', run: cycleTheme },
       { group: 'Actions', label: 'Refresh data', sub: LIVE ? 'Fetch the latest from Trading 212' : 'Opens the live dashboard', ic: '↻', key: 'R', run: () => refresh() },
@@ -1854,7 +1887,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
       shown = items.filter(it => terms.every(tm => (it.label + ' ' + it.sub + ' ' + it.group).toLowerCase().includes(tm)));
       if (!terms.length) shown = shown.filter(it => it.group !== 'Benchmark');
-      const qq = q.value.trim(); if (qq.length >= 3) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
+      const qq = q.value.trim(); if (qq.length >= 3 && !PHONE) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
       sel = Math.min(sel, Math.max(shown.length - 1, 0));
       let g = null;
       list.innerHTML = shown.length ? shown.map((it, i) => `${it.group !== g ? `<div class="palette-group">${esc((g = it.group))}</div>` : ''}<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="pi-ic">${it.svg || esc(it.ic)}</span><span style="min-width:0"><div>${esc(it.label)}</div><div class="pi-sub">${esc(it.sub)}</div></span>${it.key ? `<kbd>${esc(it.key)}</kbd>` : ''}</div>`).join('')
@@ -1874,11 +1907,11 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     draw(); q.focus();
   }
   function openMore() { // phone: every page and the settings that do not fit in the top bar
-    lastFocus = document.activeElement; const act = [['bench', `Compare with: ${S.bench}`], ['theme', `Theme: ${S.theme}`], ['auto', `Auto refresh: ${S.auto ? 'every 15 min' : 'off'}`]];
+    lastFocus = document.activeElement; const act = [['bench', `Compare with: ${S.bench}`], ['theme', `Theme: ${S.theme}`], ['auto', `Auto refresh: ${S.auto ? 'every 15 min' : 'off'}`], ...(PHONE ? [['lock', 'Lock now']] : [])];
     $('#modal-root').innerHTML = `<div class="modal-scrim sheet-scrim" id="more-scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="All pages" tabindex="-1">${NAV.slice(1).map(([g, ks]) => `<div class="ng-t">${g}</div><div class="sheet-g">${ks.map(k => `<a href="#${k}" class="${k === S.tab ? 'active' : ''}">${navIcon(k)}<span>${TAB_LABELS[k]}</span></a>`).join('')}</div>`).join('')}<div class="ng-t">Settings</div><div class="sheet-s">${act.map(([k, l]) => `<button class="btn" data-act="${k}">${esc(l)}</button>`).join('')}</div></div></div>`;
     $('#more-scrim').addEventListener('click', e => {
       const b = e.target.closest('[data-act]'); if (e.target.id === 'more-scrim' || e.target.closest('a')) { closeModal(); return; } if (!b) return;
-      if (b.dataset.act === 'bench') { closeModal(); openPalette('compare with'); return; } if (b.dataset.act === 'theme') cycleTheme(); else $('#auto-btn').click(); closeModal();
+      if (b.dataset.act === 'bench') { closeModal(); openPalette('compare with'); return; } if (b.dataset.act === 'lock') { window.lockPhone(); return; } if (b.dataset.act === 'theme') cycleTheme(); else $('#auto-btn').click(); closeModal();
     });
     $('.sheet').focus();
   }
@@ -1904,7 +1937,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     // Plotly finishes auto-margin layout asynchronously; when a chart is replaced mid-layout (quick setting changes)
     // that pending step rejects harmlessly. Swallow only that known message.
     window.addEventListener('unhandledrejection', e => { if (/_redrawFromAutoMarginCount/.test(String(e.reason && e.reason.message))) e.preventDefault(); });
-    buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    if (PHONE) document.body.classList.add('phone'); buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     const hash = location.hash.slice(1); if (RENDER[hash]) S.tab = hash; markNav();
     window.addEventListener('hashchange', () => goTo(location.hash.slice(1)));
     $('#skip').addEventListener('click', e => { e.preventDefault(); $('#main').focus(); });
@@ -1930,12 +1963,12 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       if (e.key === 'r' || e.key === 'R') refresh();
       if (e.key === 'h' || e.key === 'H') togglePrivacy();
       if (e.key === 't' || e.key === 'T') cycleTheme();
-      if (e.key === 'a' || e.key === 'A') { e.preventDefault(); location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); }
+      if (!PHONE && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); }
       const n = +e.key; if (e.key >= '0' && e.key <= '9') location.hash = Object.keys(RENDER)[n === 0 ? 9 : n - 1];
     });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { themeReset(); if (S.theme === 'auto') render(); });
     setInterval(setStatus, 30000);
-    applyTheme(); applyAuto(); applyPrivacy(); agentInit();
+    applyTheme(); applyAuto(); applyPrivacy(); if (!PHONE) agentInit();
 
     const embedded = JSON.parse($('#report-data').textContent || 'null');
     if (embedded) { setData(embedded, $('#report-data').textContent); return; }

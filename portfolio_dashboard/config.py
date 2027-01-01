@@ -35,6 +35,23 @@ def account_dir() -> Path:
     return DATA_DIR / ("demo" if _demo else "live")
 
 
+def private_dir() -> Path:
+    """Bank keys, bank data and phone passkeys. Kept outside the project folder, which may sync to a cloud drive (OneDrive) or
+    be shared, and which the research agent, the email and the saved dashboard file are built from."""
+    base = os.getenv("PORTFOLIO_PRIVATE_DIR") or os.getenv("LOCALAPPDATA") or Path.home() / ".local" / "share"
+    d = Path(base) / "portfolio-dashboard" / ("demo" if _demo else "live")
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    return d
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace a private file in one step, readable by this user only."""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
+        f.write(text)
+    os.replace(tmp, path)
+
+
 def agent_dir() -> Path:
     d = DATA_DIR / "demo" / "agent" if _demo else DATA_DIR / "agent"
     d.mkdir(parents=True, exist_ok=True)
@@ -88,6 +105,7 @@ class Settings:
     saxo_secret: str | None = None
     saxo_env: str = "sim"
     saxo_redirect: str = "http://localhost:8765/callback"
+    own_transfers: list[str] = field(default_factory=list)   # names that mean "my own money moving", not spending
     new_money: str | None = None   # broker that new savings go to, as named on the dashboard
 
     @property
@@ -164,5 +182,6 @@ def load_settings() -> Settings:
         saxo_secret=(os.getenv("SAXO_APP_SECRET") or "").strip() or None,
         saxo_env=str(saxo.get("environment", "sim")).lower(),
         saxo_redirect=saxo.get("redirect_url", "http://localhost:8765/callback"),
+        own_transfers=[str(x) for x in (cfg.get("bank", {}) or {}).get("own_transfers", []) or []],
         new_money=None if _demo else new_money,
     )

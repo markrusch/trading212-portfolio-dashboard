@@ -41,6 +41,8 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Research pipeline** | Ideas move from idea to watch, ready and pilot. The dashboard reruns the evidence at each step and refuses ideas that fail, whatever the agent thinks. Every idea comes back for review. |
 | **Strategy lab** | Investment strategies that start from economic logic and must survive six hard tests on decades of data. Shows what failed, too. |
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
+| **Accounts** | Net worth over brokers and banks, your share of joint accounts, money in and out per month. Read-only, optional. |
+| **iPhone app** | The dashboard on your Home Screen, view only, over your own private network and locked with Face ID. Optional. |
 | **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
 | **Daily email** | Optional summary with the full dashboard attached as a single HTML file. |
 | **Research agent** | Researches companies, funds and trade ideas in the context of what you already own. Optional, [see below](#research-agent). |
@@ -86,7 +88,7 @@ The agent needs your own Anthropic API key, and usage is billed to you. You set 
 2. Copy `.env.example` to `.env` and fill in the key and secret.
 3. Run `python -m portfolio_dashboard serve`.
 
-To add a Saxo Bank account, see [docs/configuration.md](docs/configuration.md#saxo-bank).
+To add a Saxo Bank account, bank accounts or the iPhone app, see [docs/configuration.md](docs/configuration.md#saxo-bank).
 
 Your settings live in `config.toml`, created on first run. [docs/configuration.md](docs/configuration.md) covers benchmarks, rebalancing targets, the daily email and the research agent.
 
@@ -94,6 +96,8 @@ Your settings live in `config.toml`, created on first run. [docs/configuration.m
 
 - The server listens on `127.0.0.1` only and refuses cross-site requests. There is no telemetry.
 - Credentials stay in `.env`. Account data stays in `data/`, `output/` and `logs/`. Git ignores all of these, and `config.toml`.
+- Bank keys, bank data and phone passkeys are stored outside the project folder, in your user profile. Bank data is never part of the report, so it does not reach the email, the saved HTML file or the research agent.
+- The iPhone app needs your Tailscale network, your login and Face ID. Nothing is open to the internet.
 - Market data requests send the ticker symbols you hold to Yahoo Finance. The live page loads everything else from your own computer; the saved HTML snapshot gets its charting library from jsDelivr.
 - If you enable the daily email, the report goes through your mail provider. If you enable the research agent, the portfolio data it uses is sent to Anthropic.
 - These files are not encrypted. Anyone with access to your user account can read them.

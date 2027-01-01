@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Optional bank accounts, read-only, through Enable Banking: a new *Accounts* page with net worth, your share of joint accounts, and money in and out per month
+- Optional iPhone app: view only, over your own Tailscale network, unlocked with Face ID, with its own Home Screen icon
+- Bank keys, bank data and passkeys are kept outside the project folder, and never reach the email, the saved file or the research agent
 - New design, called Rusch-Fund: a logo, an opening screen, a loading animation, light and dark themes, and a glass bar with every page in one row
 - New account chart: switch between value, gain and return, read any day, and drag to measure between two dates
 - Overview: *Do next* lists the open trades, and the holdings map can be coloured by session, month, year or your own result

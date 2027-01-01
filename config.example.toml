@@ -13,6 +13,11 @@ redirect_url = "http://localhost:8765/callback"   # exactly as registered with y
 [brokers]
 # new_money = "Saxo"
 
+# Bank accounts (python -m portfolio_dashboard bank setup). Names that mean your own money moving, such as your own name on a
+# savings account at another bank. Those payments count as neither income nor spending.
+[bank]
+own_transfers = []
+
 [email]
 recipients = ["you@example.com"]
 sender = "you@example.com"    # account that sends the report (needs GMAIL_APP_PASSWORD in .env)

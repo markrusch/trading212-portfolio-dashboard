@@ -81,12 +81,23 @@ def _refresh_worker():
         State.running, State.step, State.finished = False, "", time.time()
 
 
+def _refresh_bank() -> None:
+    """Bank accounts are read apart from the report and never become part of it. At most every six hours."""
+    from . import bank
+    try:
+        bank.refresh()
+    except Exception as exc:
+        log.warning("Bank accounts not read: %s", exc)
+
+
 def start_refresh() -> bool:
     with State.lock:
         if State.running:
             return False
         State.running, State.error, State.started, State.step = True, None, time.time(), "Starting"
     threading.Thread(target=_refresh_worker, daemon=True).start()
+    if not State.demo:
+        threading.Thread(target=_refresh_bank, daemon=True).start()
     return True
 
 
@@ -201,6 +212,9 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/report":
             data = _load_json()
             return self._send(200, data) if data else self._send(204, b"")
+        if path == "/api/bank":
+            from . import bank
+            return self._json(200, bank.view(load_settings()))
         if path == "/api/status":
             return self._json(200, {"running": State.running, "step": State.step, "error": State.error,
                                     "finished": State.finished, "has_report": _report_path().exists(),
@@ -356,6 +370,10 @@ def serve(port: int = 8050, open_browser: bool = True, demo: bool = False) -> No
     threading.Thread(target=_warm_up, daemon=True).start()
     if not demo:
         threading.Thread(target=_keep_saxo_signed_in, daemon=True).start()
+        threading.Thread(target=_refresh_bank, daemon=True).start()
+        from . import phone
+        if phone.load().get("host"):
+            phone.start()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     log.info("Dashboard running at %s (started %s)", url, datetime.now().strftime("%H:%M"))
     if open_browser:

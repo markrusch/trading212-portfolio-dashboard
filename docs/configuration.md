@@ -21,6 +21,7 @@ Add `--demo` to use the fictional account. Logs are written to `logs/run.log`.
 |---|---|
 | `[trading212]` | `live` or `demo` (paper trading) environment |
 | `[saxo]` | `sim` (test the connection) or `live`, and the redirect URL |
+| `[bank]` | `own_transfers`: names that mean your own money moving |
 | `[brokers]` | `new_money`: the broker new savings go to |
 | `[analysis]` | Benchmarks, history length, risk-free rate, factor region |
 | `[analysis.candidates]` | Extra funds the optimiser may use |
@@ -51,6 +52,43 @@ Optional. Saxo holdings and cash are added to the dashboard next to Trading 212,
 Saxo has no permanent key, so you sign in on Saxo's own page. The dashboard renews the sign-in for as long as it runs. After it has been closed for about an hour, the banner offers **Sign in to Saxo**. Until then it shows the last known positions at current prices, also in the daily email.
 
 If a Saxo holding is matched to the wrong market symbol, correct it under `[symbols]`, for example `"IWDA:xams" = "IWDA.AS"`.
+
+## Bank accounts
+
+Optional, read-only, and shown on the **Accounts** page with your net worth. Access goes through [Enable Banking](https://enablebanking.com), a licensed service that is free for your own accounts. You approve access at your bank, and your bank password never passes through the dashboard.
+
+1. In the Enable Banking Control Panel, add a **Production** application with redirect URL `https://localhost/bank`. Your browser downloads a `.pem` key.
+2. Choose **Activate by linking accounts** and approve each account you want to see.
+3. Run `python -m portfolio_dashboard bank setup`, and delete the downloaded `.pem` afterwards. On Windows you can double-click `scripts\connect-bank.bat` instead of steps 3 and 4.
+4. Run `bank link Rabobank`, then `bank link Revolut`. For a shared account, give your share in percent. Its payments are only read if you say so, because they include the other person's.
+
+```
+python -m portfolio_dashboard bank status           balances and how long access lasts
+python -m portfolio_dashboard bank link Rabobank    approve again (banks end access after at most 180 days)
+python -m portfolio_dashboard bank unlink Rabobank  end access and delete its data
+```
+
+Banks are read at most every six hours, because many allow only four background reads a day. Transfers between linked accounts and to your brokers count as neither income nor spending. Add other names of your own under `[bank] own_transfers`. Money put into a shared account is not counted as income.
+
+Keys and bank data are kept in `%LOCALAPPDATA%\portfolio-dashboard` (macOS and Linux: `~/.local/share/portfolio-dashboard`), outside the project folder. They are not encrypted by the dashboard, so turn on BitLocker or FileVault.
+
+## iPhone app
+
+Optional and view only. Your computer must be on, with the dashboard running.
+
+1. Install [Tailscale](https://tailscale.com/download) on your computer and iPhone, and sign in to both with the same account. Protect that account with two-step verification.
+2. Run `python -m portfolio_dashboard phone` (or double-click `scripts\connect-phone.bat`). If Tailscale asks you to turn on HTTPS, follow its link once.
+3. Restart the dashboard, open the address shown in Safari on the iPhone, tap **Add this phone** and enter the code.
+4. Tap **Share**, then **Add to Home Screen**.
+
+How it is protected:
+
+- The server listens on your computer only. Tailscale passes on requests from your own login; other people and the public internet are refused. Never turn on Tailscale Funnel for it.
+- Each phone needs a passkey, unlocked with Face ID. Adding one takes a code from your computer that works once, for ten minutes, with five tries.
+- It locks after five minutes off screen, and nothing is saved on the phone.
+- It can look and refresh. It cannot use the research agent, change targets or sign in to a broker or bank.
+
+Lost your phone? Remove it in the Tailscale admin console and run `python -m portfolio_dashboard phone off`.
 
 ## Daily email
 

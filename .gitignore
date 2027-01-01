@@ -1,6 +1,7 @@
 # Private: credentials, your settings and everything derived from your account
 .env
 .env.*
+*.pem
 !.env.example
 config.toml
 data/

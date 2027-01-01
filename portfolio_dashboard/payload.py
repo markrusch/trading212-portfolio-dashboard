@@ -238,7 +238,7 @@ def payload_json(payload: dict) -> str:
 
 ASSETS = {  # everything the live page may load, by served name
     "app.css": "text/css", "app.js": "text/javascript", "plotly.min.js": "text/javascript",
-    "archivo.woff2": "font/woff2", "world_110m.json": "application/json",
+    "phone.js": "text/javascript", "archivo.woff2": "font/woff2", "world_110m.json": "application/json",
 }
 JS_PARTS = {"/*__VIZ__*/": "viz.js", "/*__QUANT__*/": "quant.js", "/*__AGENT__*/": "agent.js"}
 PLOTLY_CDN = "https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"
@@ -250,7 +250,7 @@ def asset(name: str) -> tuple[bytes, str] | None:
     if name not in ASSETS:
         return None
     files = [WEB / f for f in ("app.js", *JS_PARTS.values())] if name == "app.js" \
-        else [WEB / name if name == "app.css" else WEB / "vendor" / name]
+        else [WEB / name if name in ("app.css", "phone.js") else WEB / "vendor" / name]
     stamp = tuple(f.stat().st_mtime_ns for f in files)
     hit = _assets.get(name)
     if hit is None or hit[0] != stamp:
@@ -266,7 +266,7 @@ def asset_url(name: str) -> str:
     return f"/assets/{name}?v={asset(name)[1]}"
 
 
-def render_app(payload: dict | None, live: bool) -> str:
+def render_app(payload: dict | None, live: bool, phone: bool = False) -> str:
     """The dashboard page. live=True: a small shell that loads cached assets and data from the local server.
     Otherwise one self-contained file with the data, styles, font and scripts inside (charts need the Plotly CDN)."""
     html = (WEB / "index.html").read_text(encoding="utf-8")
@@ -278,6 +278,10 @@ def render_app(payload: dict | None, live: bool) -> str:
                 # the data request starts while the script is still loading
                 f"<script>window.__REPORT__=fetch('/api/report',{{cache:'no-store'}});window.__PLAN__=fetch('/api/plan',{{cache:'no-store'}})</script>"
                 f'<script defer src="{asset_url("app.js")}"></script>')
+        if phone:   # the lock comes first, so it also covers the data requests
+            head = (f'<script src="{asset_url("phone.js")}"></script><link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icon-180.png">'
+                    '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Rusch-Fund">'
+                    '<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">') + head
         cfg = {"plotly": asset_url("plotly.min.js"), "topo": "/assets/"}
         data, script = "null", ""
     else:
@@ -286,7 +290,7 @@ def render_app(payload: dict | None, live: bool) -> str:
         cfg = {"plotly": PLOTLY_CDN, "topo": None}
         data = "null" if payload is None else payload_json(payload).replace("</", "<\\/")
         script = f'<script>{asset("app.js")[0].decode("utf-8")}</script>'
-    boot = f'<script>window.__LIVE__={str(live).lower()};window.__CFG__={json.dumps(cfg)};</script>' \
+    boot = f'<script>window.__LIVE__={str(live).lower()};window.__PHONE__={str(phone).lower()};window.__CFG__={json.dumps(cfg)};</script>' \
            f'<script type="application/json" id="report-data">{data}</script>'
     for mark, part in (("<!--__HEAD__-->", head), ("<!--__BOOT__-->", boot), ("<!--__SCRIPT__-->", script)):
         html = html.replace(mark, part, 1)

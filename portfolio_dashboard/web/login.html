@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rusch-Fund</title>
+<meta name="theme-color" content="#072a31">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Rusch-Fund">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root { color-scheme: dark; } * { box-sizing: border-box; } [hidden] { display: none !important; }
+  body { margin: 0; min-height: 100dvh; background: #072a31; color: #fff; font: 17px/1.45 system-ui, -apple-system, sans-serif; display: grid; grid-template-rows: 1fr auto; padding: calc(24px + env(safe-area-inset-top)) 24px calc(28px + env(safe-area-inset-bottom)); }
+  .mid { align-self: center; justify-self: center; text-align: center; } .mid img { width: 84px; height: 84px; border-radius: 19px; display: block; margin: 0 auto 18px; } h1 { font-size: 24px; margin: 0; }
+  form, .act { width: 100%; max-width: 420px; margin: 0 auto; display: grid; gap: 12px; }
+  button { min-height: 52px; border-radius: 14px; border: 0; font: 600 17px system-ui, -apple-system, sans-serif; background: #ffc533; color: #072a31; } button.plain { background: none; color: #b9d2d6; font-weight: 500; } button:disabled { opacity: .55; }
+  label { display: grid; gap: 8px; color: #d5e4e6; } input { min-height: 54px; border-radius: 14px; border: 1px solid #47707a; background: #0d3a43; color: #fff; font: 600 22px ui-monospace, monospace; letter-spacing: .12em; text-align: center; text-transform: uppercase; width: 100%; }
+  #msg { min-height: 1.5em; margin: 0; text-align: center; color: #ffd9a0; } :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+</style>
+</head>
+<body>
+<div class="mid"><img src="/icon-180.png" alt=""><h1>Rusch-Fund</h1></div>
+<div class="act">
+  <p id="msg" role="status"></p>
+  <button id="unlock">Unlock with Face ID</button>
+  <button id="add" class="plain">Add this phone</button>
+  <form id="form" hidden>
+    <label>Code shown on your computer<input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="9" required></label>
+    <button>Add with Face ID</button>
+    <button type="button" id="back" class="plain">Back</button>
+  </form>
+</div>
+<script src="/login.js"></script>
+</body>
+</html>

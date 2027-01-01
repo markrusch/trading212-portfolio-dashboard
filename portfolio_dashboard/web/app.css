@@ -637,3 +637,13 @@ table.tight th, table.tight td { padding-left: 6px; padding-right: 6px; } .older
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .001ms !important; animation-delay: 0s !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; } }
 @media print { .glass, .dock, .top-actions, .to-top, .opener { display: none !important; } .stage { margin: 0; } }
+
+/* accounts */
+.acc-row { display: flex; justify-content: space-between; gap: 16px; padding: 10px 0; border-top: 1px solid var(--line); } .acc > :first-child { border-top: 0; } .acc-row > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.acc-v { text-align: right; flex: none; max-width: 48%; font-variant-numeric: tabular-nums; } .acc-v .badge-s { white-space: normal; }
+.acc-b { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; padding: 7px 0; font-variant-numeric: tabular-nums; } .acc-b i { grid-column: 1 / -1; height: 8px; border-radius: 4px; min-width: 2px; }
+
+/* iPhone app: no research agent, no changes, figures covered when the app is not on screen */
+.phone #agent-btn, .phone .ag-ask-btn, .phone #auto-btn, .phone [data-undo], .phone [data-st-ask], .phone #st-new { display: none !important; }
+.phone .top { padding-top: env(safe-area-inset-top); }
+.covered body { visibility: hidden; } .covered { background: #072a31; }

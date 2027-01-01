@@ -238,6 +238,7 @@
   }
   // ask from anywhere: opens the Agent tab in a new conversation
   function agAsk(text, mode = '') {
+    if (PHONE) { toast('The research agent works on your computer.'); return; }
     if (!LIVE) { location.hash = 'agent'; return; }
     if (AG.running || AG.sending) { location.hash = 'agent'; toast('The agent is still working. Stop it first, or send it a new direction.'); return; }
     AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0;
