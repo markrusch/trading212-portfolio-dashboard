@@ -144,6 +144,11 @@ def test_keys_with_too_much_power_are_refused(supa):
     cloud.setup(URL, f"{part({'alg': 'HS256'})}.{part({'role': 'anon'})}.sig")
 
 
+def test_setup_again_keeps_the_key(supa):
+    old = secret()
+    assert cloud.command(["setup", URL, KEY]) == 0 and secret() == old
+
+
 def test_the_app_folder_holds_no_figures_and_talks_to_one_place(supa):
     cloud.publish()
     out = cloud.export_app()

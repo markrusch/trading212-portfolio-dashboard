@@ -277,7 +277,7 @@ def export_app() -> Path:
 def command(args: list[str], ask=input) -> int:
     what = args[0].lower() if args else "status"
     if what == "setup":
-        out = setup(ask("Supabase project URL: "), ask("Publishable key: "))
+        out = setup(*(args[1:3] if len(args) == 3 else (ask("Supabase project URL: "), ask("Publishable key: "))))
         print(f"1. Open the SQL editor of your Supabase project, paste everything from {out} and run it.\n"
               '2. Set backend = "supabase" under [phone] in config.toml (or "both").\n'
               "3. Run: python -m portfolio_dashboard cloud app")
