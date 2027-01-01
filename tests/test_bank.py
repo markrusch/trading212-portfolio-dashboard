@@ -97,6 +97,30 @@ def test_net_worth_uses_booked_balance_and_your_share(api):
     assert v["total"] == 1500 and v["complete"]
 
 
+def test_two_currencies_on_one_iban_stay_apart(api):
+    """Revolut lists one IBAN once per currency, with the same fingerprint."""
+    real = api.__class__.__call__
+
+    def twice(self, method, url, **kw):
+        r = real(self, method, url, **kw)
+        if url.endswith("/sessions") and method == "POST":
+            d = r.json()
+            a = d["accounts"][0]
+            d["accounts"] = [a, {**a, "uid": "r1", "currency": "GBP"}, {**a, "uid": "r1", "currency": "GBP"}]
+        return r
+    api.__class__.__call__ = twice
+    try:
+        row = connect(api, "Revolut", *["y", "x", "n"] * 3)
+    finally:
+        api.__class__.__call__ = real
+    assert [a["hash"] for a in row["accounts"]] == ["HJ:EUR", "HJ:GBP", "HJ:GBP:2"]
+
+
+def test_country_of_a_bank():
+    assert bank.which(["Rabobank"]) == ("Rabobank", "NL") and bank.which(["revolut"]) == ("revolut", "LT")
+    assert bank.which(["Revolut LT"]) == ("Revolut", "LT") == bank.which(["Revolut", "lt"]) and bank.which(["Knab", "nl"])[1] == "NL"
+
+
 def test_own_transfers_are_neither_income_nor_spending(api):
     nov = next(m for m in both(api)["months"] if m["month"] == "2026-11")
     assert nov["in"] == 3000                     # not the top-ups of the joint account, also not the other person's
@@ -156,7 +180,7 @@ def test_unlink_ends_the_consent_and_deletes_the_data(api):
     both(api)
     assert bank.unlink("rabobank")
     assert ("DELETE", "/sessions/s-Rabobank", None) in api.calls
-    assert list(bank._read("bank_data.json")) == ["HJ"]
+    assert list(bank._read("bank_data.json")) == ["HJ:EUR"]
 
 
 def test_only_reads_are_possible(api):

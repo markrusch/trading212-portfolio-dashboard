@@ -61,7 +61,7 @@ Optional, read-only, and shown on the **Accounts** page with your net worth. Acc
 1. In the Enable Banking Control Panel, add a **Production** application with redirect URL `https://localhost/bank`. Your browser downloads a `.pem` key.
 2. Choose **Activate by linking accounts** and approve each account you want to see.
 3. Run `python -m portfolio_dashboard bank setup`, and delete the downloaded `.pem` afterwards. On Windows you can double-click `scripts\connect-bank.bat` instead of steps 3 and 4.
-4. Run `bank link Rabobank`, then `bank link Revolut`. For a shared account, give your share in percent. Its payments are only read if you say so, because they include the other person's.
+4. Run `bank link Rabobank`, then `bank link Revolut`. Add a country code for a bank that is listed elsewhere, such as `bank link Trade Republic DE`. For a shared account, give your share in percent. Its payments are only read if you say so, because they include the other person's.
 
 ```
 python -m portfolio_dashboard bank status           balances and how long access lasts

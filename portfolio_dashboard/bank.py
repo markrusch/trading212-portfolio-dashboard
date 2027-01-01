@@ -32,6 +32,7 @@ API = "https://api.enablebanking.com"
 EVERY = 6 * 3600          # banks allow about four background reads a day
 FIRST_DAYS, OVERLAP_DAYS = 365, 14
 BALANCES = ("ITBD", "CLBD", "XPCD", "ITAV", "CLAV")   # booked first: "available" can include an overdraft limit
+HOME = {"revolut": "LT"}   # banks that are listed under the country of their licence, not under the Netherlands
 OWN_NAMES = ("trading 212", "trading212", "saxo bank")
 _lock = threading.Lock()
 
@@ -167,6 +168,15 @@ def code_from(answer: str, state: str) -> str:
     return q["code"]
 
 
+def which(words: list[str]) -> tuple[str, str]:
+    """Bank and country from the command line: Rabobank, Revolut, or Revolut LT."""
+    parts = " ".join(words).split()
+    if len(parts) > 1 and re.fullmatch(r"[A-Za-z]{2}", parts[-1]):
+        return " ".join(parts[:-1]), parts[-1].upper()
+    name = " ".join(parts)
+    return name, HOME.get(name.casefold(), "NL")
+
+
 def link(name: str, country: str = "NL", ask=input, show=print, open_url=webbrowser.open) -> dict:
     api = Client()
     bank = api.find_bank(name, country)
@@ -185,10 +195,14 @@ def link(name: str, country: str = "NL", ask=input, show=print, open_url=webbrow
     found = ses.get("accounts") or []
     if not found:
         raise BankError("No accounts came back. Link them first in the Enable Banking Control Panel (Activate by linking accounts).")
-    accounts = []
+    accounts, seen = [], {}
     for a in found:
-        iban = (a.get("account_id") or {}).get("iban") or ""
-        show(f"\n{a.get('product') or a.get('name') or 'Account'}  ending in {iban[-4:] or '?'}  {a.get('currency') or ''}")
+        iban, ccy = (a.get("account_id") or {}).get("iban") or "", a.get("currency") or "EUR"
+        ident = f"{a.get('identification_hash') or a['uid']}:{ccy}"     # one IBAN can hold several currencies
+        seen[ident] = seen.get(ident, 0) + 1
+        ident += f":{seen[ident]}" if seen[ident] > 1 else ""
+        about = ", ".join(dict.fromkeys(str(a[k]) for k in ("details", "product", "name") if a.get(k)))    # name is the holder or holders
+        show(f"\n{about or 'Account'}  ending in {iban[-4:] or '?'}  {ccy}")
         if ask("  Add it? [Y/n] ").strip().lower().startswith("n"):
             continue
         label = ask("  Name on the dashboard: ").strip()[:40] or f"{bank['name']} {iban[-4:]}"
@@ -202,8 +216,8 @@ def link(name: str, country: str = "NL", ask=input, show=print, open_url=webbrow
             if not 0 < share <= 1:
                 raise BankError("The share must be between 1 and 100")
             payments = ask("  Also read its payments? They include the other person's, so ask them first. [y/N] ").strip().lower().startswith("y")
-        accounts.append({"uid": a["uid"], "hash": a.get("identification_hash") or a["uid"], "peer": _peer(iban), "last4": iban[-4:],
-                         "currency": a.get("currency") or "EUR", "label": label, "joint": joint, "share": share, "payments": payments})
+        accounts.append({"uid": a["uid"], "hash": ident, "peer": _peer(iban), "last4": iban[-4:],
+                         "currency": ccy, "label": label, "joint": joint, "share": share, "payments": payments})
     row = {"bank": bank["name"], "country": bank["country"], "session": ses["session_id"],
            "until": (ses.get("access") or {}).get("valid_until") or until.isoformat(), "accounts": accounts}
     with _lock:
@@ -427,8 +441,7 @@ def command(args: list[str], settings, ask=input) -> int:
         setup(app_id, pem, redirect)
         print(f"Saved in {private_dir()}. Now delete {pem}: it opens your bank data to anyone who has it.")
     elif what == "link" and rest:
-        country = rest.pop().upper() if len(rest) > 1 and re.fullmatch(r"[A-Za-z]{2}", rest[-1]) else "NL"
-        row = link(" ".join(rest), country)
+        row = link(*which(rest))
         if not row["accounts"]:
             print("Nothing added.")
             return 0
