@@ -1763,9 +1763,11 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     $('#progress').classList.toggle('on', on);
   }
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  const UNREACHABLE = PHONE ? 'Your computer does not answer. It has to be on, awake and online.' : 'Could not reach the dashboard server. Is it still running?';
   async function pollUntilDone() {
-    for (;;) {
-      const st = await (await fetch('/api/status', { cache: 'no-store' })).json();
+    for (let missed = 0; ;) {
+      let st; // a phone loses its connection when the screen locks or the network changes, while the refresh goes on
+      try { st = await (await fetch('/api/status', { cache: 'no-store' })).json(); missed = 0; } catch (e) { if (++missed > 5) throw e; await sleep(2000); continue; }
       if (st.running) { setRefreshing(true, st.step || 'Refreshing…'); if (!D) $('#empty-text').textContent = st.step || 'Preparing…'; await sleep(600); continue; }
       return st;
     }
@@ -1804,6 +1806,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     const before = D && D.account.total_value;
     try {
       setRefreshing(true, 'Starting…');
+      if (PHONE && !silent) toast('Refreshing on your computer. This takes about a minute.'); // the button has no text on a phone
       await fetch('/api/refresh', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: '{}' });
       const st = await pollUntilDone();
       if (st.error) { toast('Refresh failed: ' + st.error, true); return; }
@@ -1812,7 +1815,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
         const d = before != null ? D.account.total_value - before : null;
         toast(`Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${F.money(D.account.total_value)}${d != null && Math.abs(d) >= 1 ? ` (${F.money(d, 0, true)})` : ''}`);
       }
-    } catch (e) { toast('Could not reach the dashboard server. Is it still running?', true); } finally { setRefreshing(false); }
+    } catch (e) { toast(UNREACHABLE, true); } finally { setRefreshing(false); }
   }
 
   // theme & auto -------------------------------------------------------------
