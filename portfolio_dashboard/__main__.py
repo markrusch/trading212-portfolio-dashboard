@@ -5,6 +5,7 @@
     python -m portfolio_dashboard saxo           # sign in to Saxo and check the connection
     python -m portfolio_dashboard bank           # link and read bank accounts (setup, link, status, unlink)
     python -m portfolio_dashboard phone          # open the dashboard on your iPhone, over your private network
+    python -m portfolio_dashboard cloud          # keep a locked copy at Supabase, for when this computer is off
     python -m portfolio_dashboard --no-email     # just rebuild the dashboard files
     python -m portfolio_dashboard --open         # also open the saved dashboard file
     python -m portfolio_dashboard --demo         # sample portfolio, no Trading 212 credentials needed
@@ -25,8 +26,8 @@ from .config import DATA_DIR, LOG_DIR, OUTPUT_DIR, ensure_local_files, load_sett
 
 def main() -> int:
     ap = argparse.ArgumentParser(description="Trading 212 portfolio dashboard and daily email")
-    ap.add_argument("command", nargs="?", default="run", choices=["run", "serve", "saxo", "bank", "phone"])
-    ap.add_argument("args", nargs="*", help="for bank and phone")
+    ap.add_argument("command", nargs="?", default="run", choices=["run", "serve", "saxo", "bank", "phone", "cloud"])
+    ap.add_argument("args", nargs="*", help="for bank, phone and cloud")
     ap.add_argument("--no-email", action="store_true")
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--demo", action="store_true")
@@ -51,11 +52,14 @@ def main() -> int:
             print(f"Saxo: {exc}")
             return 1
 
-    if args.command in ("bank", "phone"):
+    if args.command in ("bank", "phone", "cloud"):
         try:
             if args.command == "bank":
                 from . import bank
                 return bank.command(args.args, load_settings())
+            if args.command == "cloud":
+                from . import cloud
+                return cloud.command(args.args)
             from . import phone
             return phone.command(args.args)
         except Exception as exc:
@@ -81,6 +85,13 @@ def main() -> int:
         report = build_and_save(args.demo, progress=progress)
         out = OUTPUT_DIR / ("dashboard_demo.html" if args.demo else "dashboard.html")
         log.info("Dashboard written to %s", out)
+        if not args.demo and not args.progress:     # the live server does this itself
+            from . import bank, cloud
+            try:
+                bank.refresh()
+            except Exception as exc:
+                log.warning("Bank accounts not read: %s", exc)
+            cloud.publish_quietly()
         if args.open:
             webbrowser.open(out.as_uri())
 

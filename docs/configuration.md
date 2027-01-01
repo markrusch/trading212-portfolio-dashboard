@@ -22,6 +22,7 @@ Add `--demo` to use the fictional account. Logs are written to `logs/run.log`.
 | `[trading212]` | `live` or `demo` (paper trading) environment |
 | `[saxo]` | `sim` (test the connection) or `live`, and the redirect URL |
 | `[bank]` | `own_transfers`: names that mean your own money moving |
+| `[phone]` | `backend`: `local`, `supabase` or `both`, see [iPhone app](#iphone-app) |
 | `[brokers]` | `new_money`: the broker new savings go to |
 | `[analysis]` | Benchmarks, history length, risk-free rate, factor region |
 | `[analysis.candidates]` | Extra funds the optimiser may use |
@@ -74,7 +75,20 @@ Keys and bank data are kept in `%LOCALAPPDATA%\portfolio-dashboard` (macOS and L
 
 ## iPhone app
 
-Optional. Your computer must be on, with the dashboard running.
+Optional. `backend` under `[phone]` in `config.toml` decides where the app gets its figures:
+
+| | `local` | `supabase` |
+|---|---|---|
+| Works with the computer off | No | Yes, with the figures of the last refresh |
+| Research agent, undo, refresh | Yes | No, view only |
+| Reachable from the internet | No | The locked copy is, the figures are not |
+| Needs | Tailscale | A free Supabase project and a web host, such as Vercel |
+
+`both` gives you both, each with its own icon.
+
+### From this computer (`local`)
+
+Your computer must be on, with the dashboard running.
 
 1. Install [Tailscale](https://tailscale.com/download) on your computer and iPhone, and sign in to both with the same account. Protect that account with two-step verification.
 2. Run `python -m portfolio_dashboard phone` (or double-click `scripts\connect-phone.bat`). If Tailscale asks you to turn on HTTPS, follow its link once.
@@ -90,6 +104,24 @@ How it is protected:
 - Questions asked from the phone are limited to 10 a day (`phone_questions_per_day` under `[agent]`; 0 turns them off), on top of the cost limit per question.
 
 Lost your phone? Remove it in the Tailscale admin console and run `python -m portfolio_dashboard phone off`.
+
+### With the computer off (`supabase`)
+
+After each refresh, this computer locks the figures (AES-256) and uploads them. Supabase and the web host never get the key, so they only hold text they cannot read.
+
+1. Create a free project at [supabase.com](https://supabase.com). Under **Settings > API Keys**, copy the project URL and the **publishable** key. Never use the secret key here.
+2. Run `python -m portfolio_dashboard cloud setup`. It writes `output/supabase_setup.sql`. Paste that in the project's **SQL editor** and run it.
+3. Set `backend = "supabase"` (or `"both"`) under `[phone]` in `config.toml`.
+4. Run `python -m portfolio_dashboard cloud app`, and put the folder `output/cloud_app` on a web host as a static site.
+5. Run `python -m portfolio_dashboard cloud phone https://<address of the app>` and scan the code with your iPhone (iOS 18.4 or newer, with iCloud Keychain on). Add the phone with Face ID, then tap **Share** and **Add to Home Screen**.
+
+Good to know:
+
+- The copy holds everything the app shows, including bank accounts and payments you linked. It is locked before it leaves this computer.
+- The QR code hands over the key. It works once, for 15 minutes. Don't share it or take a picture of it.
+- Free Supabase projects pause after a week without use. Restart one in its dashboard; nothing is lost.
+- Whoever can change the app page could read your figures the next time you unlock it. Use two-step verification on GitHub and on the web host.
+- `cloud status` shows the last upload and any problem. `cloud reset` deletes everything at Supabase and changes the key, for a lost phone. After an update of the dashboard, run `cloud app` again and upload the folder.
 
 ## Daily email
 

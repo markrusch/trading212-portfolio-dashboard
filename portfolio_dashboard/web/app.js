@@ -20,6 +20,7 @@
   };
   const LIVE = !!window.__LIVE__;
   const PHONE = !!window.__PHONE__; // the iPhone app: no broker sign-ins, no deleting
+  const CLOUD = !!window.__CLOUD__; // the iPhone app on a locked copy: view only
   let BK = null; // bank accounts: kept out of D, which the agent and the saved file are built from
   let D = null;
   let CCY = 'EUR';
@@ -1638,7 +1639,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
 
   // ------------------------------------------------------------------ app shell
   const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades, accounts: renderAccounts };
-  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['accounts', 'savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]];
+  if (CLOUD) { delete RENDER.agent; delete RENDER.ideas; }
+  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['accounts', 'savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]].map(([g, ks]) => [g, ks.filter(k => RENDER[k])]);
   const NAV_IC = { // 20px line icons
     overview: 'M3 10.5 10 4l7 6.5M5 9v7h10V9', trades: 'M4 7h11l-3-3M16 13H5l3 3', holdings: 'M3 4h8v6H3zM13 4h4v6h-4zM3 12h5v4H3zM10 12h7v4h-7z', performance: 'M3 15l4.5-5 3.5 3 6-8M13 5h4v4',
     countries: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14', risk: 'M10 3l7 13H3zM10 8v4M10 14v.1', factors: 'M4 4v12M10 4v12M16 4v12M2.5 8h3M8.500 12h3M14.500 7h3', quant: 'M3 16c4 0 4-11 7-11s3 11 7 11',
@@ -1646,7 +1648,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     savings: 'M3 8h14v8H3zM3 8l10-4v4M13.500 12h.1', activity: 'M3 10h3l2-5 4 10 2-5h3', agent: 'M4 4h12v9H9l-4 3v-3H4zM8 8.500h.1M12 8.500h.1', ideas: 'M7 13a5 5 0 1 1 6 0v1.500H7zM8 17h4', method: 'M5 3h10v14H5zM8 7h4M8 10h4', more: 'M4 10h.1M10 10h.1M16 10h.1' };
   const navIcon = k => `<svg class="ni" viewBox="0 0 20 20" aria-hidden="true"><path d="${NAV_IC[k]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const pageKey = k => { const i = Object.keys(RENDER).indexOf(k); return k === 'trades' ? 'P' : i < 10 ? String((i + 1) % 10) : ''; };
-  const DOCK = PHONE ? ['overview', 'holdings', 'accounts', 'agent'] : ['overview', 'trades', 'holdings', 'agent'];
+  const DOCK = CLOUD ? ['overview', 'holdings', 'accounts', 'trades'] : PHONE ? ['overview', 'holdings', 'accounts', 'agent'] : ['overview', 'trades', 'holdings', 'agent'];
   function buildShell() {
     $('#pages').innerHTML = Object.keys(RENDER).map(k => `<section class="tab" data-tab="${k}" aria-label="${TAB_LABELS[k]}"></section>`).join('');
     $('#nav-tabs').innerHTML = `<i class="nav-thumb" aria-hidden="true"></i>` + NAV.map(([g, ks]) => `<div class="ng" role="group" aria-label="${g || 'Start'}">${ks.map(k => `<a href="#${k}" data-tab="${k}" title="${TAB_HINTS[k]}${pageKey(k) ? ` (${pageKey(k)})` : ''}">${TAB_LABELS[k]}<em data-badge="${k}" hidden></em></a>`).join('')}</div>`).join('');
@@ -1886,7 +1888,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
       shown = items.filter(it => terms.every(tm => (it.label + ' ' + it.sub + ' ' + it.group).toLowerCase().includes(tm)));
       if (!terms.length) shown = shown.filter(it => it.group !== 'Benchmark');
-      const qq = q.value.trim(); if (qq.length >= 3) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
+      const qq = q.value.trim(); if (CLOUD) shown = shown.filter(it => it.group !== 'Agent');
+      if (qq.length >= 3 && !CLOUD) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
       sel = Math.min(sel, Math.max(shown.length - 1, 0));
       let g = null;
       list.innerHTML = shown.length ? shown.map((it, i) => `${it.group !== g ? `<div class="palette-group">${esc((g = it.group))}</div>` : ''}<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="pi-ic">${it.svg || esc(it.ic)}</span><span style="min-width:0"><div>${esc(it.label)}</div><div class="pi-sub">${esc(it.sub)}</div></span>${it.key ? `<kbd>${esc(it.key)}</kbd>` : ''}</div>`).join('')
@@ -1936,7 +1939,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     // Plotly finishes auto-margin layout asynchronously; when a chart is replaced mid-layout (quick setting changes)
     // that pending step rejects harmlessly. Swallow only that known message.
     window.addEventListener('unhandledrejection', e => { if (/_redrawFromAutoMarginCount/.test(String(e.reason && e.reason.message))) e.preventDefault(); });
-    if (PHONE) document.body.classList.add('phone'); buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    if (PHONE) document.body.classList.add('phone'); if (CLOUD) document.body.classList.add('cloud'); buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     const hash = location.hash.slice(1); if (RENDER[hash]) S.tab = hash; markNav();
     window.addEventListener('hashchange', () => goTo(location.hash.slice(1)));
     $('#skip').addEventListener('click', e => { e.preventDefault(); $('#main').focus(); });
@@ -1967,7 +1970,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { themeReset(); if (S.theme === 'auto') render(); });
     setInterval(setStatus, 30000);
-    applyTheme(); applyAuto(); applyPrivacy(); agentInit();
+    applyTheme(); applyAuto(); applyPrivacy(); if (!CLOUD) agentInit();
 
     const embedded = JSON.parse($('#report-data').textContent || 'null');
     if (embedded) { setData(embedded, $('#report-data').textContent); return; }

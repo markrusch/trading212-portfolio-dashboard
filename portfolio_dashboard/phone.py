@@ -370,6 +370,9 @@ def command(args: list[str]) -> int:
     if args:
         print("Use: phone  (set up, or get a code for another phone) | phone off")
         return 1
+    from .config import load_settings
+    if not load_settings().phone_local:
+        raise PhoneError('[phone] backend is "supabase" in config.toml. Set it to "local" or "both", or use: python -m portfolio_dashboard cloud phone')
     host, me = whoami()
     target = f"http://127.0.0.1:{PORT}"
     now = json.loads(_tailscale("serve", "status", "--json") or "{}") or {}

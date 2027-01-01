@@ -18,6 +18,13 @@ redirect_url = "http://localhost:8765/callback"   # exactly as registered with y
 [bank]
 own_transfers = []
 
+# Where the iPhone app gets its figures:
+#   "local"     from this computer, over your own Tailscale network. Includes the research agent. Needs the computer to be on.
+#   "supabase"  from a locked copy at Supabase, updated after each refresh. Works with the computer off. View only.
+#   "both"      both apps, each with its own icon
+[phone]
+backend = "local"
+
 [email]
 recipients = ["you@example.com"]
 sender = "you@example.com"    # account that sends the report (needs GMAIL_APP_PASSWORD in .env)

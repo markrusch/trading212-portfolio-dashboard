@@ -106,7 +106,16 @@ class Settings:
     saxo_env: str = "sim"
     saxo_redirect: str = "http://localhost:8765/callback"
     own_transfers: list[str] = field(default_factory=list)   # names that mean "my own money moving", not spending
+    phone_backend: str = "local"   # where the iPhone app gets its figures: this computer, a locked copy at Supabase, or both
     new_money: str | None = None   # broker that new savings go to, as named on the dashboard
+
+    @property
+    def phone_local(self) -> bool:
+        return self.phone_backend in ("local", "both")
+
+    @property
+    def phone_cloud(self) -> bool:
+        return self.phone_backend in ("supabase", "both")
 
     @property
     def saxo_on(self) -> bool:
@@ -114,6 +123,7 @@ class Settings:
         return bool(self.saxo_key and self.saxo_secret and self.saxo_env == "live")
 
 
+PHONE_BACKENDS = ("local", "supabase", "both")
 BROKERS = ("Trading 212", "Saxo")
 
 # Funds the optimiser may use besides your holdings and the benchmarks (EUR listings on Xetra).
@@ -154,6 +164,9 @@ def load_settings() -> Settings:
     new_money = (cfg.get("brokers", {}) or {}).get("new_money") or None
     if new_money not in (None, *BROKERS):
         raise ValueError(f"[brokers] new_money must be one of {', '.join(BROKERS)}, not '{new_money}'")
+    phone_backend = str((cfg.get("phone", {}) or {}).get("backend") or "local").lower()
+    if phone_backend not in PHONE_BACKENDS:
+        raise ValueError(f"[phone] backend must be one of {', '.join(PHONE_BACKENDS)}, not '{phone_backend}'")
     return Settings(
         t212_key=os.getenv("TRADING_212_API_KEY"),
         t212_secret=os.getenv("TRADING_212_API_SECRET"),
@@ -183,5 +196,6 @@ def load_settings() -> Settings:
         saxo_env=str(saxo.get("environment", "sim")).lower(),
         saxo_redirect=saxo.get("redirect_url", "http://localhost:8765/callback"),
         own_transfers=[str(x) for x in (cfg.get("bank", {}) or {}).get("own_transfers", []) or []],
+        phone_backend=phone_backend,
         new_money=None if _demo else new_money,
     )

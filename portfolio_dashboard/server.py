@@ -83,6 +83,9 @@ def _refresh_worker():
             log.error("Refresh failed:\n%s", "\n".join(tail))
         else:
             State.error = None
+            if not State.demo:
+                from . import cloud
+                threading.Thread(target=cloud.publish_quietly, daemon=True).start()
     except Exception as exc:  # report the failure to the page
         log.error("Refresh failed: %s\n%s", exc, traceback.format_exc())
         State.error = str(exc)
@@ -97,6 +100,9 @@ def _refresh_bank() -> None:
         bank.refresh()
     except Exception as exc:
         log.warning("Bank accounts not read: %s", exc)
+    if not State.running:       # a refresh uploads the copy itself when it is done
+        from . import cloud
+        cloud.publish_quietly()
 
 
 def start_refresh() -> bool:
@@ -381,10 +387,14 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inlin
 
 
 def page(phone: bool = False) -> tuple[bytes, str]:
-    """The dashboard page, and the policy that lists the fingerprints of its inline scripts."""
     html = render_app(None, live=True, phone=phone)
+    return html.encode("utf-8"), page_policy(html)
+
+
+def page_policy(html: str, policy: str = POLICY) -> str:
+    """The policy for a page, with the fingerprints of its inline scripts."""
     ok = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode()).digest()).decode()}'" for s in re.findall(r"<script>(.*?)</script>", html, flags=re.S))
-    return html.encode("utf-8"), POLICY.replace("script-src 'self'", f"script-src 'self' {ok}")
+    return policy.replace("script-src 'self'", f"script-src 'self' {ok}")
 
 
 @lru_cache(maxsize=12)
@@ -541,7 +551,7 @@ def serve(port: int = 8050, open_browser: bool = True, demo: bool = False) -> No
         threading.Thread(target=_keep_saxo_signed_in, daemon=True).start()
         threading.Thread(target=_refresh_bank, daemon=True).start()
         from . import phone
-        if phone.load().get("host"):
+        if phone.load().get("host") and load_settings().phone_local:
             phone.start()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     log.info("Dashboard running at %s (started %s)", url, datetime.now().strftime("%H:%M"))
