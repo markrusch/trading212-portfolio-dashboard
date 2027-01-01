@@ -436,7 +436,10 @@ def command(args: list[str], settings, ask=input) -> int:
     what, rest = (args[0].lower() if args else "status"), args[1:]
     if what == "setup":
         app_id = ask("Application ID: ").strip()
-        pem = Path(ask("Path of the downloaded .pem file: ").strip().strip('"')).expanduser()
+        here = Path.home() / "Downloads" / f"{app_id}.pem"      # where the browser saves it
+        given = "" if here.is_file() and not ask(f"Use the key {here}? [Y/n] ").strip().lower().startswith("n") else \
+            ask("Path of the downloaded .pem file: ").strip().strip('"')
+        pem = Path(given).expanduser() if given else here
         redirect = ask("Redirect URL as registered [https://localhost/bank]: ").strip() or "https://localhost/bank"
         setup(app_id, pem, redirect)
         print(f"Saved in {private_dir()}. Now delete {pem}: it opens your bank data to anyone who has it.")

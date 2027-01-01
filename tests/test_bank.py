@@ -116,6 +116,16 @@ def test_two_currencies_on_one_iban_stay_apart(api):
     assert [a["hash"] for a in row["accounts"]] == ["HJ:EUR", "HJ:GBP", "HJ:GBP:2"]
 
 
+def test_setup_finds_the_key_in_downloads(api, monkeypatch, tmp_path):
+    app = "99999999-2222-3333-4444-555555555555"
+    (tmp_path / "Downloads").mkdir()
+    (tmp_path / "Downloads" / f"{app}.pem").write_text((tmp_path / "app.pem").read_text())
+    monkeypatch.setattr(bank.Path, "home", lambda: tmp_path)
+    given = iter([app, "", ""])
+    assert bank.command(["setup"], SET, ask=lambda q: next(given)) == 0
+    assert bank._read("bank_app.json") == {"app_id": app, "redirect": "https://localhost/bank"}
+
+
 def test_country_of_a_bank():
     assert bank.which(["Rabobank"]) == ("Rabobank", "NL") and bank.which(["revolut"]) == ("revolut", "LT")
     assert bank.which(["Revolut LT"]) == ("Revolut", "LT") == bank.which(["Revolut", "lt"]) and bank.which(["Knab", "nl"])[1] == "NL"
