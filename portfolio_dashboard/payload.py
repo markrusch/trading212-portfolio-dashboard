@@ -266,7 +266,7 @@ def asset_url(name: str) -> str:
     return f"/assets/{name}?v={asset(name)[1]}"
 
 
-def render_app(payload: dict | None, live: bool, phone: bool = False, cloud: dict | None = None) -> str:
+def render_app(payload: dict | None, live: bool, phone: bool = False, cloud: dict | None = None, demo: bool = False) -> str:
     """The dashboard page. live=True: a small shell that loads cached assets and data from the local server.
     Otherwise one self-contained file with the data, styles, font and scripts inside (charts need the Plotly CDN)."""
     html = (WEB / "index.html").read_text(encoding="utf-8")
@@ -292,7 +292,7 @@ def render_app(payload: dict | None, live: bool, phone: bool = False, cloud: dic
         cfg = {"plotly": PLOTLY_CDN, "topo": None}
         data = "null" if payload is None else payload_json(payload).replace("</", "<\\/")
         script = f'<script>{asset("app.js")[0].decode("utf-8")}</script>'
-    boot = f'<script>window.__LIVE__={str(live).lower()};window.__PHONE__={str(phone).lower()};window.__CLOUD__={str(bool(cloud)).lower()};window.__CFG__={json.dumps(cfg)};</script>' \
+    boot = f'<script>window.__LIVE__={str(live).lower()};window.__PHONE__={str(phone).lower()};window.__CLOUD__={str(bool(cloud)).lower()};window.__DEMO__={str(demo).lower()};window.__CFG__={json.dumps(cfg)};</script>' \
            f'<script type="application/json" id="report-data">{data}</script>'
     for mark, part in (("<!--__HEAD__-->", head), ("<!--__BOOT__-->", boot), ("<!--__SCRIPT__-->", script)):
         html = html.replace(mark, part, 1)

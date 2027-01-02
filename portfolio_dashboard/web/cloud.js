@@ -5,7 +5,7 @@
   const meta = n => document.querySelector(`meta[name="${n}"]`).content;
   const URL_ = meta('cloud-url'), KEY = meta('cloud-key');
   const real = window.fetch.bind(window), enc = new TextEncoder(), S = crypto.subtle;
-  const SALT = enc.encode('rusch-fund/1/phone'), IDLE = 5 * 60e3, LONGEST = 12 * 3600e3;
+  const SALT = enc.encode('rusch-fund/1/phone');
   const hex = b => Array.from(new Uint8Array(b), x => x.toString(16).padStart(2, '0')).join('');
   const un64 = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
   const to64 = b => { let s = ''; for (const x of new Uint8Array(b)) s += String.fromCharCode(x); return btoa(s); };
@@ -122,10 +122,10 @@
 
   // ---------------------------------------------------------------- locking again: reloading forgets everything
   const lock = () => { document.documentElement.style.visibility = 'hidden'; location.reload(); };
-  const cover = on => document.documentElement.classList.toggle('covered', on); const began = Date.now(); let left = 0;
+  const cover = on => document.documentElement.classList.toggle('covered', on); 
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { left = Date.now(); cover(!!master); return; }
-    if (master && (Date.now() - left > IDLE || Date.now() - began > LONGEST)) lock(); else cover(false);
+    if (document.hidden) { cover(!!master); return; }
+    if (master) lock(); else cover(false);
   });
   addEventListener('pageshow', e => { if (e.persisted) lock(); });
   window.lockPhone = lock;

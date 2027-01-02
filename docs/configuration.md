@@ -99,7 +99,8 @@ How it is protected:
 
 - The server listens on your computer only. Tailscale passes on requests from your own login; other people and the public internet are refused. Never turn on Tailscale Funnel for it.
 - Each phone needs a passkey, unlocked with Face ID. Adding one takes a code from your computer that works once, for ten minutes, with five tries.
-- It locks after five minutes off screen, and no figures are saved on the phone.
+- It locks as soon as it leaves the screen: when you close it, switch to another app or lock the phone. Opening it again takes Face ID. No figures are saved on the phone.
+- Demo mode (*More*, then *Demo mode*) shows invented accounts, so you can show the app to others. While it is on, your computer sends this phone nothing of yours. Turning it off takes Face ID. On the computer it is in the search box (Ctrl K).
 - You can use the research agent and the research desk, and undo changes. Deleting conversations, reports or memory, and signing in to a broker or bank, is only possible on the computer.
 - Questions asked from the phone are limited to 10 a day (`phone_questions_per_day` under `[agent]`; 0 turns them off), on top of the cost limit per question.
 

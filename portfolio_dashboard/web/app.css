@@ -661,4 +661,4 @@ table.tight th, table.tight td { padding-left: 6px; padding-right: 6px; } .older
 .phone textarea, .phone input, .phone select { font-size: 16px; } /* smaller makes iOS zoom in */
 .phone .top { padding-top: env(safe-area-inset-top); }
 .covered body { visibility: hidden; } .covered { background: #072a31; }
-.cloud .ag-ask-btn, .cloud [data-undo], .cloud [data-st-ask], .cloud #st-new { display: none !important; } /* the locked copy is view only */
+.cloud #agent-btn, .cloud .ag-ask-btn, .cloud [data-undo], .cloud [data-st-ask], .cloud #st-new { display: none !important; } /* the locked copy is view only */

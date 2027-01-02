@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs
 
-from .config import DATA_DIR, OUTPUT_DIR, ROOT, load_settings, report_file, set_demo
+from .config import DATA_DIR, OUTPUT_DIR, ROOT, is_demo, load_settings, report_file, set_demo
 from .payload import ASSETS, asset, build_payload, payload_json, render_app
 
 log = logging.getLogger("dashboard.server")
@@ -48,6 +48,14 @@ class State:
     saxo_error: str | None = None
 
 
+class Sample(State):
+    """The invented account of demo mode, built next to your own."""
+    lock = threading.Lock()
+
+
+SAMPLE_AGE = 3 * 86400     # demo mode builds its account again when the saved one is older than this
+
+
 def build_and_save(demo: bool = False, progress=None) -> dict:
     """Build the report, write report.json and the self-contained dashboard.html. Returns the report."""
     from .report import build_report
@@ -59,12 +67,13 @@ def build_and_save(demo: bool = False, progress=None) -> dict:
     return report
 
 
-def _refresh_worker():
+def _refresh_worker(at: type[State] = State, demo: bool | None = None):
     """Rebuilds in a separate process, so a refresh always runs the latest code on disk."""
+    demo = State.demo if demo is None else demo
     exe = Path(sys.executable)
     if exe.name.lower() == "pythonw.exe" and (exe.parent / "python.exe").exists():
         exe = exe.parent / "python.exe"  # console build so the child's output can be read (no window is shown)
-    cmd = [str(exe), "-m", "portfolio_dashboard", "--no-email", "--progress"] + (["--demo"] if State.demo else [])
+    cmd = [str(exe), "-m", "portfolio_dashboard", "--no-email", "--progress"] + (["--demo"] if demo else [])
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.Popen(cmd, cwd=str(ROOT), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
@@ -73,24 +82,24 @@ def _refresh_worker():
         for line in proc.stdout:
             line = line.rstrip()
             if line.startswith("PROGRESS:"):
-                State.step = line[9:]
+                at.step = line[9:]
             elif line:
                 tail = (tail + [line])[-20:]
         proc.wait()
         if proc.returncode != 0:
             msg = next((l.split("Run failed:", 1)[1].strip() for l in reversed(tail) if "Run failed:" in l), None)
-            State.error = msg or (tail[-1] if tail else f"exit code {proc.returncode}")
+            at.error = msg or (tail[-1] if tail else f"exit code {proc.returncode}")
             log.error("Refresh failed:\n%s", "\n".join(tail))
         else:
-            State.error = None
-            if not State.demo:
+            at.error = None
+            if not demo:
                 from . import cloud
                 threading.Thread(target=cloud.publish_quietly, daemon=True).start()
     except Exception as exc:  # report the failure to the page
         log.error("Refresh failed: %s\n%s", exc, traceback.format_exc())
-        State.error = str(exc)
+        at.error = str(exc)
     finally:
-        State.running, State.step, State.finished = False, "", time.time()
+        at.running, at.step, at.finished = False, "", time.time()
 
 
 def _refresh_bank() -> None:
@@ -113,6 +122,15 @@ def start_refresh() -> bool:
     threading.Thread(target=_refresh_worker, daemon=True).start()
     if not State.demo:
         threading.Thread(target=_refresh_bank, daemon=True).start()
+    return True
+
+
+def start_sample() -> bool:
+    with Sample.lock:
+        if Sample.running:
+            return False
+        Sample.running, Sample.error, Sample.started, Sample.step = True, None, time.time(), "Starting"
+    threading.Thread(target=_refresh_worker, args=(Sample, True), daemon=True).start()
     return True
 
 
@@ -199,6 +217,31 @@ def route(method: str, *paths: str, phone: bool):
             ROUTES[method, path] = Route(fn, phone)
         return fn
     return add
+
+
+# ---------------------------------------------------------------- demo mode: what to show someone else
+# A browser in demo mode carries a cookie, and gets answers from this table only. Everything else is refused, so no balance,
+# conversation or plan of yours leaves the server while it is on. The page cannot remove the cookie by itself.
+def _sample_file() -> Path:
+    return OUTPUT_DIR / "report_demo.json"
+
+
+def _sample_status(d):
+    return {"running": Sample.running, "step": Sample.step, "error": Sample.error, "finished": Sample.finished,
+            "has_report": _sample_file().exists(), "saxo_login": False, "saxo_error": None}
+
+
+def _sample_bank(d):
+    from . import bank
+    return bank.view(load_settings(), demo=True)
+
+
+SAMPLE_ROUTES: dict[tuple[str, str], Callable[[dict], object]] = {
+    ("GET", "/api/status"): _sample_status,
+    ("GET", "/api/bank"): _sample_bank,
+    ("GET", "/api/plan"): lambda d: {"plan": None, "changes": []},
+    ("POST", "/api/refresh"): lambda d: (202, {"started": start_sample(), "running": True}),
+}
 
 
 def _text(d: dict, key: str, limit: int = 200) -> str:
@@ -386,8 +429,8 @@ POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inlin
           "worker-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
-def page(phone: bool = False) -> tuple[bytes, str]:
-    html = render_app(None, live=True, phone=phone)
+def page(phone: bool = False, demo: bool = False) -> tuple[bytes, str]:
+    html = render_app(None, live=True, phone=phone, demo=demo)
     return html.encode("utf-8"), page_policy(html)
 
 
@@ -410,6 +453,7 @@ class Handler(BaseHTTPRequestHandler):
     compress = False           # on this computer, packing costs more time than it saves
     biggest = 4_000_000        # bytes accepted in a request
     policy = POLICY
+    demo_cookie, cookie_rules = "pd_demo", "Path=/; HttpOnly; SameSite=Strict"
 
     def log_message(self, fmt, *args):
         log.debug("%s %s", self.address_string(), fmt % args)
@@ -470,9 +514,31 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return {}
 
+    def _cookie(self, name: str) -> str:
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            k, _, v = part.strip().partition("=")
+            if k == name:
+                return v
+        return ""
+
+    def _demo(self) -> bool:
+        return not is_demo() and bool(self._cookie(self.demo_cookie))
+
+    def _switch_demo(self, on: bool):
+        """Demo mode for this browser. The page opens again afterwards."""
+        if on and (not _sample_file().exists() or time.time() - _sample_file().stat().st_mtime > SAMPLE_AGE):
+            start_sample()
+        value = f"{self.demo_cookie}={'on' if on else ''}; {self.cookie_rules}; Max-Age={31536000 if on else 0}"
+        self._send(200, json.dumps({"demo": on}).encode(), extra={"Set-Cookie": value})
+
     def _run(self, method: str, path: str, given: dict):
         """Answer one of ROUTES. Errors all look the same, {"error": ...}, and details of a fault stay in the log."""
+        if (method, path) == ("POST", "/api/demo") and not is_demo():
+            return self._switch_demo(given.get("on") is True)
         r = ROUTES.get((method, path))
+        if self._demo():
+            run = SAMPLE_ROUTES.get((method, path))
+            r = Route(run, True) if run else None
         if not r or (self.phone and not r.phone):
             return self._error(404, "not found")
         try:
@@ -495,7 +561,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(403, "forbidden")
         path, _, query = self.path.partition("?")
         if path in ("/", "/index.html"):
-            body, self.policy = page(self.phone)
+            body, self.policy = page(self.phone, self._demo())
             return self._send(200, body, "text/html")
         if path.startswith("/assets/"):  # code and fonts only; account data is never cached by the browser
             name = path[len("/assets/"):]
@@ -505,7 +571,7 @@ class Handler(BaseHTTPRequestHandler):
             current = query == "v=" + hit[1]  # the address holds the content hash, so it can be kept for good
             return self._send(200, hit[0], ASSETS[name], "public, max-age=31536000, immutable" if current else "no-cache")
         if path == "/api/report":
-            data = _load_json()
+            data = (_sample_file().read_bytes() if _sample_file().exists() else None) if self._demo() else _load_json()
             return self._send(200, data) if data else self._send(204, b"")
         if path == "/favicon.ico":
             return self._send(204, b"")

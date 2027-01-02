@@ -15,12 +15,16 @@
   const ok = x => typeof x === 'number' && isFinite(x);
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const store = {
-    get(k, d) { try { const v = localStorage.getItem('pd:' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
-    set(k, v) { try { localStorage.setItem('pd:' + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
+    at: window.__DEMO__ ? 'pdd:' : 'pd:',
+    // demo mode keeps its own settings: yours hold amounts, such as your monthly saving
+    get(k, d) { try { const v = localStorage.getItem(store.at + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+    set(k, v) { try { localStorage.setItem(store.at + k, JSON.stringify(v)); } catch (e) { /* storage unavailable */ } },
   };
   const LIVE = !!window.__LIVE__;
   const PHONE = !!window.__PHONE__; // the iPhone app: no broker sign-ins, no deleting
   const CLOUD = !!window.__CLOUD__; // the iPhone app on a locked copy: view only
+  const DEMO = !!window.__DEMO__; // invented accounts, to show the app to someone else
+  const VIEW = CLOUD || DEMO; // nothing that asks the agent or changes a plan
   let BK = null; // bank accounts: kept out of D, which the agent and the saved file are built from
   let D = null;
   let CCY = 'EUR';
@@ -1613,7 +1617,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
 
   // ------------------------------------------------------------------ app shell
   const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades, accounts: renderAccounts };
-  if (CLOUD) { delete RENDER.agent; delete RENDER.ideas; }
+  if (VIEW) { delete RENDER.agent; delete RENDER.ideas; }
   const NAV = [['', ['overview', 'accounts', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]].map(([g, ks]) => [g, ks.filter(k => RENDER[k])]);
   const NAV_IC = { // 20px line icons
     overview: 'M3 10.5 10 4l7 6.5M5 9v7h10V9', trades: 'M4 7h11l-3-3M16 13H5l3 3', holdings: 'M3 4h8v6H3zM13 4h4v6h-4zM3 12h5v4H3zM10 12h7v4h-7z', performance: 'M3 15l4.5-5 3.5 3 6-8M13 5h4v4',
@@ -1622,7 +1626,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     savings: 'M3 8h14v8H3zM3 8l10-4v4M13.500 12h.1', activity: 'M3 10h3l2-5 4 10 2-5h3', agent: 'M4 4h12v9H9l-4 3v-3H4zM8 8.500h.1M12 8.500h.1', ideas: 'M7 13a5 5 0 1 1 6 0v1.500H7zM8 17h4', method: 'M5 3h10v14H5zM8 7h4M8 10h4', more: 'M4 10h.1M10 10h.1M16 10h.1' };
   const navIcon = k => `<svg class="ni" viewBox="0 0 20 20" aria-hidden="true"><path d="${NAV_IC[k]}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
   const pageKey = k => { const i = Object.keys(RENDER).indexOf(k); return k === 'trades' ? 'P' : i < 10 ? String((i + 1) % 10) : ''; };
-  const DOCK = CLOUD ? ['overview', 'holdings', 'accounts', 'trades'] : PHONE ? ['overview', 'holdings', 'accounts', 'agent'] : ['overview', 'trades', 'holdings', 'agent'];
+  const DOCK = VIEW ? ['overview', 'holdings', 'accounts', 'trades'] : PHONE ? ['overview', 'holdings', 'accounts', 'agent'] : ['overview', 'trades', 'holdings', 'agent'];
   function buildShell() {
     $('#pages').innerHTML = Object.keys(RENDER).map(k => `<section class="tab" data-tab="${k}" aria-label="${TAB_LABELS[k]}"></section>`).join('');
     $('#nav-tabs').innerHTML = `<i class="nav-thumb" aria-hidden="true"></i>` + NAV.map(([g, ks]) => `<div class="ng" role="group" aria-label="${g || 'Start'}">${ks.map(k => `<a href="#${k}" data-tab="${k}" title="${TAB_HINTS[k]}${pageKey(k) ? ` (${pageKey(k)})` : ''}">${TAB_LABELS[k]}<em data-badge="${k}" hidden></em></a>`).join('')}</div>`).join('');
@@ -1698,11 +1702,12 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     const old = Date.now() - new Date(m.generated).getTime() > 6 * 36e5; const sl = $('#status-line'); sl.className = 'fresh' + (old ? ' old' : ''); sl.textContent = `${m.demo ? 'Demo, ' : ''}prices to ${F.date(m.price_date)}, updated ${F.ago(m.generated)}`;
     const banner = $('#banner');
     const msgs = [];
-    if (m.demo) msgs.push('Demo mode: sample portfolio, not your Trading 212 account.');
+    if (m.demo) msgs.push('Demo mode: these accounts and amounts are invented.');
     if (!LIVE) msgs.push('Snapshot from ' + new Date(m.generated).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + '. Run “python -m portfolio_dashboard serve” for live data.');
     const sx = (D.brokers || []).find(b => b.name === 'Saxo' && b.status !== 'ok');
     const sxMsg = sx ? `<div>${sx.status === 'saved' ? `Your Saxo sign-in has lapsed. Showing its positions of ${F.date(sx.as_of)} at current prices.` : 'Saxo is not connected, so it is missing from these numbers.'}${PHONE ? ' Sign in on your computer.' : LIVE ? ' <button class="btn ghost" id="saxo-login">Sign in to Saxo</button>' : ''}</div>` : '';
-    banner.hidden = !msgs.length && !sxMsg; banner.innerHTML = msgs.map(x => `<div>${esc(x)}</div>`).join('') + sxMsg;
+    banner.hidden = !msgs.length && !sxMsg; banner.innerHTML = msgs.map((x, i) => `<div>${esc(x)}${!i && DEMO ? ' <button class="btn ghost" id="demo-off">Turn off</button>' : ''}</div>`).join('') + sxMsg;
+    const off = $('#demo-off'); if (off) off.addEventListener('click', () => switchDemo(false));
     const sb = $('#saxo-login'); if (sb) sb.addEventListener('click', saxoLogin);
   }
 
@@ -1849,6 +1854,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       { group: 'Agent', label: 'Open the research agent', sub: 'Research with memory, fundamentals and quant combined', ic: 'AI', key: 'A', run: () => { location.hash = 'agent'; } },
       { group: 'Agent', label: 'Ask for this month’s trade ideas', sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(AG_PROMPTS[0][1]) },
       { group: 'Actions', label: S.privacy ? 'Show amounts' : 'Blur amounts', sub: 'Hide euro figures for screen sharing', ic: '◌', key: 'H', run: togglePrivacy },
+      ...(canDemo() ? [{ group: 'Actions', label: DEMO ? 'Turn off demo mode' : 'Turn on demo mode', sub: DEMO ? 'Show your own accounts again' : 'Show the app to others with invented accounts and amounts', ic: '◇', run: () => switchDemo(!DEMO) }] : []),
       { group: 'Actions', label: 'Switch theme', sub: `Now ${S.theme}; cycles light, dark, auto`, ic: '◐', key: 'T', run: cycleTheme },
       { group: 'Actions', label: 'Refresh data', sub: LIVE ? 'Fetch the latest from Trading 212' : 'Opens the live dashboard', ic: '↻', key: 'R', run: () => refresh() },
       ...D.meta.benchmarks.map(b => ({ group: 'Benchmark', label: `Compare with ${b}`, sub: b === S.bench ? 'Current benchmark' : 'Use across all charts', ic: 'vs', run: () => { S.bench = b; store.set('bench', b); $('#bench-select').value = b; render(); toast(`Benchmark: ${b}`); } })),
@@ -1865,8 +1871,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       const terms = q.value.toLowerCase().split(/\s+/).filter(Boolean);
       shown = items.filter(it => terms.every(tm => (it.label + ' ' + it.sub + ' ' + it.group).toLowerCase().includes(tm)));
       if (!terms.length) shown = shown.filter(it => it.group !== 'Benchmark');
-      const qq = q.value.trim(); if (CLOUD) shown = shown.filter(it => it.group !== 'Agent');
-      if (qq.length >= 3 && !CLOUD) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
+      const qq = q.value.trim(); if (VIEW) shown = shown.filter(it => it.group !== 'Agent');
+      if (qq.length >= 3 && !VIEW) shown.push({ group: 'Agent', label: `Ask the agent: “${qq}”`, sub: 'Starts a new research conversation', ic: 'AI', run: () => agAsk(qq) });
       sel = Math.min(sel, Math.max(shown.length - 1, 0));
       let g = null;
       list.innerHTML = shown.length ? shown.map((it, i) => `${it.group !== g ? `<div class="palette-group">${esc((g = it.group))}</div>` : ''}<div class="palette-item ${i === sel ? 'sel' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}"><span class="pi-ic">${it.svg || esc(it.ic)}</span><span style="min-width:0"><div>${esc(it.label)}</div><div class="pi-sub">${esc(it.sub)}</div></span>${it.key ? `<kbd>${esc(it.key)}</kbd>` : ''}</div>`).join('')
@@ -1885,12 +1891,21 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     $('#pal-scrim').addEventListener('mousedown', e => { if (e.target.id === 'pal-scrim') closeModal(); });
     draw(); q.focus();
   }
+  // demo mode: the server answers this browser with invented accounts only, until it is turned off. On the phone that takes Face ID
+  const canDemo = () => LIVE && !CLOUD && (DEMO || !(D && D.meta.demo));
+  async function switchDemo(on) {
+    try {
+      const r = await fetch('/api/demo', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: JSON.stringify({ on }) });
+      if (!r.ok) { toast(r.status === 404 ? 'Restart the dashboard on your computer first: it still runs the previous version.' : 'Demo mode could not be changed.', true); return; }
+      (window.reopenPhone || (() => location.replace('/')))();
+    } catch (e) { toast(UNREACHABLE, true); }
+  }
   function openMore() { // phone: every page and the settings that do not fit in the top bar
-    lastFocus = document.activeElement; const act = [['bench', `Compare with: ${S.bench}`], ['theme', `Theme: ${S.theme}`], ['auto', `Auto refresh: ${S.auto ? 'every 15 min' : 'off'}`], ...(PHONE ? [['lock', 'Lock now']] : [])];
+    lastFocus = document.activeElement; const act = [['bench', `Compare with: ${S.bench}`], ['theme', `Theme: ${S.theme}`], ['auto', `Auto refresh: ${S.auto ? 'every 15 min' : 'off'}`], ...(canDemo() ? [['demo', `Demo mode: ${DEMO ? 'on' : 'off'}`]] : []), ...(PHONE ? [['lock', 'Lock now']] : [])];
     $('#modal-root').innerHTML = `<div class="modal-scrim sheet-scrim" id="more-scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="All pages" tabindex="-1">${[['Start', NAV[0][1].filter(k => !DOCK.includes(k))], ...NAV.slice(1)].filter(x => x[1].length).map(([g, ks]) => `<div class="ng-t">${g}</div><div class="sheet-g">${ks.map(k => `<a href="#${k}" class="${k === S.tab ? 'active' : ''}">${navIcon(k)}<span>${TAB_LABELS[k]}</span></a>`).join('')}</div>`).join('')}<div class="ng-t">Settings</div><div class="sheet-s">${act.map(([k, l]) => `<button class="btn" data-act="${k}">${esc(l)}</button>`).join('')}</div></div></div>`;
     $('#more-scrim').addEventListener('click', e => {
       const b = e.target.closest('[data-act]'); if (e.target.id === 'more-scrim' || e.target.closest('a')) { closeModal(); return; } if (!b) return;
-      if (b.dataset.act === 'bench') { closeModal(); openPalette('compare with'); return; } if (b.dataset.act === 'lock') { window.lockPhone(); return; } if (b.dataset.act === 'theme') cycleTheme(); else $('#auto-btn').click(); closeModal();
+      if (b.dataset.act === 'bench') { closeModal(); openPalette('compare with'); return; } if (b.dataset.act === 'lock') { window.lockPhone(); return; } if (b.dataset.act === 'demo') { closeModal(); switchDemo(!DEMO); return; } if (b.dataset.act === 'theme') cycleTheme(); else $('#auto-btn').click(); closeModal();
     });
     $('.sheet').focus();
   }
@@ -1916,7 +1931,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     // Plotly finishes auto-margin layout asynchronously; when a chart is replaced mid-layout (quick setting changes)
     // that pending step rejects harmlessly. Swallow only that known message.
     window.addEventListener('unhandledrejection', e => { if (/_redrawFromAutoMarginCount/.test(String(e.reason && e.reason.message))) e.preventDefault(); });
-    if (PHONE) document.body.classList.add('phone'); if (CLOUD) document.body.classList.add('cloud'); buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+    if (PHONE) document.body.classList.add('phone'); if (VIEW) document.body.classList.add('cloud'); buildShell(); if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
     const hash = location.hash.slice(1); if (RENDER[hash]) S.tab = hash; markNav();
     window.addEventListener('hashchange', () => goTo(location.hash.slice(1)));
     $('#skip').addEventListener('click', e => { e.preventDefault(); $('#main').focus(); });
@@ -1947,7 +1962,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     });
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { themeReset(); if (S.theme === 'auto') render(); });
     setInterval(setStatus, 30000);
-    applyTheme(); applyAuto(); applyPrivacy(); if (!CLOUD) agentInit();
+    applyTheme(); applyAuto(); applyPrivacy(); if (!VIEW) agentInit();
 
     const embedded = JSON.parse($('#report-data').textContent || 'null');
     if (embedded) { setData(embedded, $('#report-data').textContent); return; }

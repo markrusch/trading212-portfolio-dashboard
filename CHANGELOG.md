@@ -4,6 +4,8 @@
 
 - Optional bank accounts, read-only, through Enable Banking: a new *Accounts* page with net worth, your share of joint accounts, and money in and out per month
 - Overview and every other page now cover all your money: bank accounts and brokers together, one line for your total worth over time split into investing and saving, every balance in one list, and money in and out including the Trading 212 card
+- Demo mode in the settings of the app shows invented accounts and amounts, so you can show it to others. The server then sends that browser nothing of yours, and on the phone it takes Face ID to turn it off
+- The iPhone app locks as soon as it leaves the screen
 - Optional iPhone app with the research agent and research desk, over your own Tailscale network, unlocked with Face ID, with its own Home Screen icon
 - The iPhone app can also work with the computer off: set `backend = "supabase"` under `[phone]` to keep an end-to-end encrypted copy at Supabase
 - One read-only connection for all brokers and banks: keys only go to their own host, and nothing can be sent that is not on a short list. Orders and payments are on none of them

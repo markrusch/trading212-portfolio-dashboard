@@ -188,7 +188,7 @@ def _start(passkey: str) -> str:
     with _lock:
         for t in [t for t, s in _sessions.items() if not _alive(s, now)]:
             del _sessions[t]
-        _sessions[_hash(token)] = {"passkey": passkey, "start": now, "seen": now}
+        _sessions[_hash(token)] = {"passkey": passkey, "start": now, "seen": now, "opened": False}
     return token
 
 
@@ -204,6 +204,18 @@ def signed_in(token: str) -> bool:
             _sessions.pop(_hash(token or ""), None)
             return False
         s["seen"] = now
+        return True
+
+
+def open_page(token: str, again: bool = False) -> bool:
+    """Each Face ID opens the app once. Closing it and opening it again is a new page, which needs Face ID again, also when the
+    phone could not say that it was closed. again=True lets the page open once more, for a change of mode."""
+    with _lock:
+        s = _sessions.get(_hash(token))
+        if not s or (s["opened"] and not again):
+            _sessions.pop(_hash(token), None)
+            return False
+        s["opened"] = not again
         return True
 
 
@@ -227,6 +239,7 @@ class PhoneHandler(Handler):
     compress = True
     biggest = 64_000
     cookie: str | None = None
+    demo_cookie, cookie_rules = "__Host-pd_demo", "Path=/; Secure; HttpOnly; SameSite=Strict"
 
     def end_headers(self):
         if self.cookie is not None:
@@ -246,11 +259,17 @@ class PhoneHandler(Handler):
                 and (self.headers.get("Content-Type") or "").startswith("application/json"))
 
     def _token(self) -> str:
-        for part in (self.headers.get("Cookie") or "").split(";"):
-            k, _, v = part.strip().partition("=")
-            if k == COOKIE:
-                return v
-        return ""
+        return self._cookie(COOKIE)
+
+    def _switch_demo(self, on: bool):
+        """Your own figures come back only after Face ID, so the phone can be handed to someone in demo mode."""
+        if on:
+            open_page(self._token(), again=True)
+        else:
+            with _lock:
+                _sessions.pop(_hash(self._token()), None)
+            self.cookie = ""
+        super()._switch_demo(on)
 
     def _body(self) -> dict:
         size = self.headers.get("Content-Length") or "0"
@@ -269,6 +288,8 @@ class PhoneHandler(Handler):
             if path in ("/", "/index.html"):
                 return self._send(302, b"", "text/plain", extra={"Location": "/login"})
             return self._error(401, "locked")
+        if path in ("/", "/index.html") and not open_page(self._token()):
+            return self._send(302, b"", "text/plain", extra={"Location": "/login"})
         if path == "/auth/ping":
             return self._json(200, {"ok": True})
         super().do_GET()
@@ -288,7 +309,7 @@ class PhoneHandler(Handler):
             return self._auth(path, body)
         if not mine:
             return self._error(401, "locked")
-        if path == ASK:
+        if path == ASK and not self._demo():
             from .agent import agent_settings
             limit = int(agent_settings()["phone_questions_per_day"])
             if not may_ask(limit):
@@ -313,7 +334,8 @@ class PhoneHandler(Handler):
         if path == "/auth/lock":
             with _lock:
                 _sessions.pop(_hash(self._token()), None)
-            self.cookie = ""
+            if not body.get("closing"):     # sent while closing it may arrive after the next Face ID, and must not undo that
+                self.cookie = ""
             return self._json(200, {"ok": True})
         self._error(404, "not found")
 

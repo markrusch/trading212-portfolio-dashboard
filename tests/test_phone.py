@@ -250,3 +250,59 @@ def test_listens_on_this_computer_only(call):
     assert httpd.server_address[0] == "127.0.0.1"
     httpd.shutdown()
     httpd.server_close()
+
+
+def test_face_id_opens_the_app_once(call):
+    """Closing the app and opening it again is a second page, which goes to the lock screen even if the phone said nothing."""
+    key, r = add(call)
+    assert call("GET", "/", cookie=r.token).status == 200 and call("GET", "/api/bank", cookie=r.token).status == 200
+    again = call("GET", "/", cookie=r.token)
+    assert again.status == 302 and again.headers["Location"] == "/login"
+    assert call("GET", "/api/bank", cookie=r.token).status == 401       # and the old page is locked too
+    assert call("GET", "/", cookie=unlock(call, key)[0].token).status == 200
+
+
+def test_closing_ends_the_session_but_not_a_newer_one(call):
+    key, r = add(call)
+    gone = call("POST", "/auth/lock", {"closing": True}, cookie=r.token)
+    assert gone.status == 200 and not gone.headers.get("Set-Cookie")     # it can arrive after the next Face ID
+    assert call("GET", "/api/bank", cookie=r.token).status == 401
+
+
+def demo_cookie(r):
+    c = next(v for k, v in r.getheaders() if k == "Set-Cookie" and "pd_demo" in v)
+    return c.partition(";")[0]
+
+
+def test_demo_mode_shows_nothing_of_yours(call, monkeypatch, tmp_path):
+    out = tmp_path / "OUTPUT_DIR"
+    monkeypatch.setattr(server, "OUTPUT_DIR", out)
+    (out / "report.json").write_text('{"mine": 1}')
+    (out / "report_demo.json").write_text('{"invented": 1}')
+    monkeypatch.setattr(server.State, "json_bytes", None)
+    started = []
+    monkeypatch.setattr(server, "start_sample", lambda: started.append(1) or True)
+    key, r = add(call)
+    call("GET", "/", cookie=r.token)
+    on = call("POST", "/api/demo", {"on": True}, cookie=r.token)
+    demo = demo_cookie(on)
+    assert demo == "__Host-pd_demo=on" and all(x in on.headers["Set-Cookie"] for x in ("HttpOnly", "Secure")) and not started
+    see = lambda method, path, body=None: call(method, path, body, headers={"Cookie": f"{phone.COOKIE}={r.token}; {demo}"})
+    assert "window.__DEMO__=true" in see("GET", "/").text                # opens again without Face ID
+    assert see("GET", "/api/report").text == '{"invented": 1}'
+    assert {a["bank"] for a in json.loads(see("GET", "/api/bank").text)["accounts"]} == {"Example Bank", "Sample Pay"}
+    assert json.loads(see("GET", "/api/plan").text) == {"plan": None, "changes": []}
+    assert see("POST", "/api/refresh").status == 202 and started
+    for method, path in server.ROUTES:
+        if (method, path) not in server.SAMPLE_ROUTES:
+            assert see(method, path).status == 404, path
+    # back to your own figures: only after Face ID
+    off = see("POST", "/api/demo", {"on": False})
+    assert demo_cookie(off) == "__Host-pd_demo=" and call("GET", "/api/report", cookie=r.token).status == 401
+    assert call("GET", "/api/report", cookie=unlock(call, key)[0].token).text == '{"mine": 1}'
+
+
+def test_demo_mode_stays_on_after_locking(call):
+    key, r = add(call)
+    t = unlock(call, key)[0].token
+    assert "window.__DEMO__=true" in call("GET", "/", headers={"Cookie": f"{phone.COOKIE}={t}; __Host-pd_demo=on"}).text

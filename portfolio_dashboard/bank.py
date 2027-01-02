@@ -388,11 +388,11 @@ def _history(rows: list[dict], data: dict, today: date) -> dict | None:
     return {"from": days[0], "values": [round(v, 2) for v in total], "level": level}
 
 
-def view(settings, today: date | None = None) -> dict:
+def view(settings, today: date | None = None, demo: bool = False) -> dict:
     """Balances at your share, and money in and out per month. Nothing here identifies an account beyond four digits."""
     from .spending import bucket_for
     today = today or date.today()
-    rows, data = (links(), _read("bank_data.json")) if not is_demo() else _demo_bank(today)
+    rows, data = (links(), _read("bank_data.json")) if not (demo or is_demo()) else _demo_bank(today)
     if not rows:
         return {"linked": False, "accounts": []}
     mine = {a["peer"] for r in rows for a in r["accounts"] if a.get("peer")}

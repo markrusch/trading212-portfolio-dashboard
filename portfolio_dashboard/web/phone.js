@@ -1,18 +1,19 @@
 'use strict';
-// Runs first on the phone page. Covers the figures when the app leaves the screen, and goes back to the lock screen when the
-// server says the session is over. Nothing is stored on the phone.
+// Runs first on the phone page. Locks the app as soon as it leaves the screen: the server ends the session, and coming back
+// means Face ID. The server also opens the page once per Face ID, so this holds when the phone had no time to say goodbye.
+// Nothing is stored on the phone.
 (function () {
-  const lock = () => { document.documentElement.style.visibility = 'hidden'; location.replace('/login'); };
+  let moving = false; // the page is opening again by itself, for a change of mode
   const ask = window.fetch.bind(window);
+  const head = { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' };
+  const lock = () => { document.documentElement.style.visibility = 'hidden'; moving = true; location.replace('/login'); };
+  const end = () => ask('/auth/lock', { method: 'POST', keepalive: true, headers: head, body: '{"closing":true}' }).catch(() => {});
+  const leave = () => { if (moving) return; document.documentElement.classList.add('covered'); end(); };
   window.fetch = async (...a) => { const r = await ask(...a); if (r.status === 401) { lock(); await new Promise(() => {}); } return r; };
-  const ping = () => window.fetch('/auth/ping', { cache: 'no-store' });
-  const cover = on => document.documentElement.classList.toggle('covered', on);
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden) { cover(true); return; }
-    ping().then(() => cover(false), lock);      // no answer: do not leave old figures on the screen
-  });
-  addEventListener('pagehide', () => cover(true));
-  addEventListener('pageshow', e => { if (e.persisted) ping().then(() => cover(false), lock); });
-  setInterval(() => { if (!document.hidden) ping().catch(() => {}); }, 60000);
-  window.lockPhone = () => ask('/auth/lock', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: '{}' }).finally(lock);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); else if (!moving) lock(); });
+  addEventListener('pagehide', leave);
+  addEventListener('pageshow', e => { if (e.persisted) lock(); });
+  setInterval(() => { if (!document.hidden) window.fetch('/auth/ping', { cache: 'no-store' }).catch(() => {}); }, 60000);
+  window.lockPhone = () => { moving = true; return ask('/auth/lock', { method: 'POST', headers: head, body: '{}' }).finally(lock); };
+  window.reopenPhone = () => { moving = true; document.documentElement.classList.add('covered'); location.replace('/'); };
 })();
