@@ -15,13 +15,25 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import logging
 import sys
+import threading
 import traceback
 import webbrowser
 from datetime import date
 
 from .config import DATA_DIR, LOG_DIR, OUTPUT_DIR, ensure_local_files, load_settings, set_demo
+
+
+def _log_crashes(log) -> None:
+    """Without a console window a crash leaves no trace. Python errors go to run.log, a crash of Python itself to crash.log."""
+    sys.excepthook = lambda kind, exc, tb: log.critical("The dashboard stopped with an error", exc_info=(kind, exc, tb))
+    threading.excepthook = lambda a: a.exc_type is SystemExit or log.error("A background task stopped with an error", exc_info=(a.exc_type, a.exc_value, a.exc_traceback))
+    try:
+        faulthandler.enable(open(LOG_DIR / "crash.log", "a", encoding="utf-8"))
+    except (OSError, ValueError):
+        pass
 
 
 def main() -> int:
@@ -43,6 +55,7 @@ def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(LOG_DIR / "run.log", encoding="utf-8"), logging.StreamHandler()])
     log = logging.getLogger("dashboard")
+    _log_crashes(log)
 
     if args.command == "saxo":
         from . import saxo

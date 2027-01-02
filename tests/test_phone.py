@@ -196,7 +196,7 @@ def test_questions_from_the_phone_are_counted(call, monkeypatch):
     asked = []
     monkeypatch.setattr(AG, "api_key_present", lambda: True)
     monkeypatch.setattr(AG, "agent_settings", lambda: {**AG.DEFAULTS, "phone_questions_per_day": 2})
-    monkeypatch.setattr(AG, "start_turn", lambda tid, text, snap, mode: asked.append((text, snap)) or type("T", (), {"id": "t1"}))
+    monkeypatch.setattr(AG, "start_turn", lambda tid, text, snap, mode, **k: asked.append((text, snap)) or type("T", (), {"id": "t1", "run": "r1"}))
     t = add(call)[1].token
     big = {"x": "y" * 300_000}
     assert call("POST", "/api/agent/send", {"message": "hello", "snapshot": big}, cookie=t).status == 202

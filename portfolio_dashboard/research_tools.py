@@ -640,7 +640,7 @@ def run_tool(name: str, args: dict) -> tuple[str, bool, list]:
             if charts:
                 out["charts"] = [{"chart_id": c["id"], "title": c["title"], "embed": f"[[chart:{c['id']}]]"} for c in charts]
             is_err = "error" in out and len(out) <= 3
-            return json.dumps(_clean(out), default=str), is_err, charts
+            return json.dumps(_clean(out), default=str), is_err, _clean(charts)
         if name == "get_portfolio_overview":
             out = get_portfolio_overview()
         elif name == "get_framework_snapshot":

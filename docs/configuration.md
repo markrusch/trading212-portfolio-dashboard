@@ -31,7 +31,7 @@ Add `--demo` to use the fictional account. Logs are written to `logs/run.log`.
 | `[symbols]` | Corrections when a holding is matched to the wrong Yahoo symbol |
 | `[etf_lookthrough]` | Country weights for ETFs the built-in templates don't cover |
 | `[spending.merchants]` | Corrections to card spending categories |
-| `[agent]` | Research agent model, effort and cost limit |
+| `[agent]` | Research agent model, effort and cost limit. What you choose on the Agent page wins (`data/agent/settings.json`) |
 
 A rebalancing target looks like this. A fund you don't hold yet also needs `name` and `symbol`:
 

@@ -1,8 +1,11 @@
 """Loads config.toml and secrets from .env."""
 from __future__ import annotations
 
+import json
+import math
 import os
 import shutil
+import time
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -44,12 +47,38 @@ def private_dir() -> Path:
     return d
 
 
+def plain_json(obj, **kw) -> str:
+    """JSON every browser can read. A gap in price data is NaN in Python, which json.dumps writes as is and a browser refuses
+    together with everything around it. It becomes null here."""
+    try:
+        return json.dumps(obj, default=str, allow_nan=False, **kw)
+    except ValueError:
+        def fix(o):
+            if isinstance(o, dict):
+                return {k: fix(v) for k, v in o.items()}
+            if isinstance(o, (list, tuple)):
+                return [fix(v) for v in o]
+            return None if isinstance(o, float) and not math.isfinite(o) else o
+        return json.dumps(fix(obj), default=str, allow_nan=False, **kw)
+
+
+def replace_file(tmp: Path, path: Path) -> None:
+    """os.replace that waits a moment when OneDrive or a virus scanner has the file open (Windows refuses it then)."""
+    for wait in (0.05, 0.1, 0.2, 0.4, 0.8, 1.5, None):
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def write_private(path: Path, text: str) -> None:
     """Replace a private file in one step, readable by this user only."""
     tmp = path.with_suffix(path.suffix + ".tmp")
     with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as f:
         f.write(text)
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 def agent_dir() -> Path:

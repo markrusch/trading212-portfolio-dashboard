@@ -480,6 +480,13 @@ table.ag-tbl { margin: 4px 0 12px; font-size: 13px; } table.ag-tbl th { white-sp
 .ag-hits a { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ag-note { font-size: 13px; color: var(--mut); font-style: italic; margin: 4px 0 8px; }
 .ag-note.err { color: var(--neg); font-style: normal; }
+.ag-go { margin: 2px 0 10px; }
+.ag-head-r { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; flex: 0 0 auto; }
+#ag-model::after { content: '▾'; margin-left: 6px; } #ag-model[aria-expanded="true"]::after { content: '▴'; }
+#ag-choices { display: grid; gap: 14px; padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--card2); max-height: 60%; overflow-y: auto; }
+#ag-choices[hidden], .ag-quick[hidden] { display: none; }
+@media (max-width: 640px) { #ag-choices .seg button { padding-left: 9px; padding-right: 9px; } }
+#ag-choices > div { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; } #ag-choices b { flex: 0 0 100%; font-size: 13px; } #ag-choices .mut { font-size: 13px; } #ag-choices p { margin: 0; font-size: 13px; }
 .ag-live, .ag-meta { font-size: 12.5px; color: var(--mut); margin-top: 6px; display: flex; align-items: center; gap: 6px; }
 .spin-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gold); animation: agpulse 1s ease-in-out infinite; }
 @keyframes agpulse { 0%, 100% { opacity: .25; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }

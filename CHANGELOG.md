@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The agent uses Claude Opus 5.6. Model, depth and the cost limit per question can be chosen on the Agent page
+- The agent recovers by itself from a lost connection, a busy API, a data source that hangs and an answer that is cut off. What cannot be recovered is explained, and *Continue* picks it up where it stopped, also after a restart
+- Fixed: a gap in price data made a chart unreadable for the browser, and with it the whole conversation: the page kept waiting for an answer that was already there
+- Fixed: one conversation or message that cannot be shown no longer stops the page
+- Crashes are now written to `logs/run.log` and `logs/crash.log`, and saving waits when OneDrive has a file open
 - Optional bank accounts, read-only, through Enable Banking: a new *Accounts* page with net worth, your share of joint accounts, and money in and out per month
 - Overview and every other page now cover all your money: bank accounts and brokers together, one line for your total worth over time split into investing and saving, every balance in one list, and money in and out including the Trading 212 card
 - Amounts kept by hand on the Accounts page (WieBetaaltWat, pension, tax, loans), and a box 3 estimate from your balances at the start of the year

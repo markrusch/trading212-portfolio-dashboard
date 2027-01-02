@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Callable
 from urllib.parse import parse_qs
 
-from .config import DATA_DIR, OUTPUT_DIR, ROOT, is_demo, load_settings, report_file, set_demo
+from .config import DATA_DIR, OUTPUT_DIR, ROOT, is_demo, load_settings, plain_json, report_file, set_demo
 from .payload import ASSETS, asset, build_payload, payload_json, render_app
 
 log = logging.getLogger("dashboard.server")
@@ -310,8 +310,18 @@ def _saxo_login(d):
 @route("GET", "/api/agent/status", phone=True)
 def _agent_status(q):
     from . import agent as AG
-    cfg = AG.agent_settings()
-    return {"configured": AG.api_key_present(), **{k: cfg[k] for k in ("model", "effort", "max_cost_per_turn_usd", "web_search", "bank_data")}}
+    return _agent_config(AG, AG.agent_settings())
+
+
+def _agent_config(AG, cfg: dict) -> dict:
+    return {"configured": AG.api_key_present(), **{k: cfg[k] for k in ("model", "effort", "max_cost_per_turn_usd", "web_search", "bank_data")},
+            "models": [{k: m[k] for k in ("id", "name", "note")} for m in AG.MODELS], "efforts": AG.EFFORTS, "cost_limits": AG.COST_LIMITS}
+
+
+@route("POST", "/api/agent/settings", phone=True)     # model, effort and cost limit, each from a fixed list
+def _agent_choose(d):
+    from . import agent as AG
+    return _agent_config(AG, AG.choose(d))
 
 
 @route("GET", "/api/agent/threads", phone=True)
@@ -326,7 +336,7 @@ def _agent_thread(q):
     t = AG._threads.get(_text(q, "id")) or AG.Thread.load(_text(q, "id"))
     if not t:
         raise Refused(404, "not found")
-    return {"id": t.id, "title": t.title, "mode": t.mode, "display": t.display, "usage": t.usage, "running": t.running, "seq": len(t.events), "last": t.last}
+    return {"id": t.id, "title": t.title, "mode": t.mode, "display": t.display, "usage": t.usage, "running": t.running, "seq": len(t.events), "last": t.last, "run": t.run}
 
 
 @route("GET", "/api/agent/events", phone=True)
@@ -334,11 +344,11 @@ def _agent_events(q):
     from . import agent as AG
     t = AG._threads.get(_text(q, "thread"))
     if not t:
-        return {"events": [], "running": False, "next": 0}
+        return {"events": [], "running": False, "next": 0, "run": ""}
     since = _text(q, "since", 9)
     since = int(since) if since.isdecimal() else 0
     ev = t.events[since:since + 2000]
-    return {"events": ev, "next": since + len(ev), "running": t.running, "usage": t.usage}
+    return {"events": ev, "next": since + len(ev), "running": t.running, "usage": t.usage, "run": t.run}
 
 
 @route("GET", "/api/agent/memory", phone=True)
@@ -377,16 +387,16 @@ def _agent_journal(q):
 @route("POST", "/api/agent/send", phone=True)
 def _agent_send(d):
     from . import agent as AG
-    text = _text(d, "message", 20000).strip()
-    if not text:
+    text, resume = _text(d, "message", 20000).strip(), d.get("resume") is True
+    if not text and not resume:
         raise Refused(400, "empty message")
     if not AG.api_key_present():
         raise Refused(400, "ANTHROPIC_API_KEY is not set in .env")
     try:
-        t = AG.start_turn(d.get("thread_id"), text, d.get("snapshot"), _text(d, "mode"))
+        t = AG.start_turn(d.get("thread_id"), text, d.get("snapshot"), _text(d, "mode"), resume=resume)
     except RuntimeError as exc:
         raise Refused(409, str(exc)) from exc
-    return 202, {"thread_id": t.id}
+    return 202, {"thread_id": t.id, "run": t.run}
 
 
 @route("POST", "/api/agent/steer", phone=True)
@@ -503,7 +513,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def _json(self, code: int, obj):
-        self._send(code, json.dumps(obj, default=str).encode())
+        self._send(code, plain_json(obj).encode())
 
     def _error(self, code: int, message: str):
         self._json(code, {"error": message})

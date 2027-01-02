@@ -11,7 +11,8 @@
     ['Shared costs', 'How much did I pay and get back through Tikkies and shared costs in the last twelve months, and did I advance more than I got back?'],
   ];
   const agHeaders = { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' };
-  const agGet = async url => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); return r.json(); };
+  // A request without an answer (network changed, computer asleep) is given up, so the next one can try.
+  const agGet = async (url, wait = 30000) => { const r = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(wait) }); if (!r.ok) throw new Error(r.status); return r.json(); };
   const agPost = async (url, body) => { const r = await fetch(url, { method: 'POST', headers: agHeaders, body: JSON.stringify(body || {}) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
 
   // ---------------------------------------------------------------- snapshot of the Next-trades framework for the agent
@@ -162,7 +163,7 @@
     return { status: 'done', steps: it.steps, cost_usd: it.cost_usd, duration_s: null, securities_tested: [...new Set(tools.filter(p => p.name === 'analyze_security').map(p => (p.input || {}).symbol).filter(Boolean))],
       web_searches: c('web_search'), ideas_logged: c('log_research_note') + c('file_idea'), ideas_moved: c('move_idea'), memory_writes: tools.filter(p => p.name === 'memory' && (p.input || {}).command !== 'view').length };
   }
-  const ST_LABEL = { done: ['ok', '✓ Done'], stopped: ['mid', '■ Stopped'], limit: ['mid', 'Limit reached'], error: ['bad', '! Error'] };
+  const ST_LABEL = { done: ['ok', '✓ Done'], stopped: ['mid', '■ Stopped'], limit: ['mid', 'Limit reached'], error: ['bad', '! Not finished'], interrupted: ['bad', '! Interrupted'] };
   function summaryLine(sm) {
     const st = ST_LABEL[sm.status] || ST_LABEL.done;
     const bits = [sm.duration_s != null ? fmtDur(sm.duration_s) : null, sm.steps ? plural(sm.steps, 'step') : null,
@@ -173,7 +174,16 @@
       sm.memory_writes ? 'memory updated' : null, sm.cost_usd != null ? `$${Number(sm.cost_usd).toFixed(2)}` : null].filter(Boolean);
     return `<span class="ag-st ${st[0]}">${st[1]}</span><span class="ag-sumtxt">${esc(bits.join(' · '))}</span>`;
   }
+  // One answer that cannot be drawn shows its plain text, and never hides the rest of the conversation.
   function itemHtml(it, live) {
+    try { return itemBody(it, live); }
+    catch (e) {
+      console.error('Answer could not be drawn', e);
+      const text = ((it && it.parts) || []).filter(p => p && p.kind === 'text').map(p => p.text).join('\n\n');
+      return `<div class="ag-msg bot"><div class="ag-av">AI</div><div class="ag-body"><div class="ag-note err">This answer could not be shown in full.</div><div class="ag-text">${esc(text).replace(/\n/g, '<br>')}</div></div></div>`;
+    }
+  }
+  function itemBody(it, live) {
     if (it.role === 'user') return `<div class="ag-msg user"><div class="ag-bubble">${esc(it.text).replace(/\n/g, '<br>')}</div></div>`;
     const parts = it.parts || [];
     const trailParts = parts.filter(p => p.kind !== 'text');
@@ -184,7 +194,7 @@
     if (live) {
       const busyTool = [...parts].reverse().find(p => p.kind === 'tool' && p.summary === undefined);
       const lastP = parts[parts.length - 1];
-      const phase = AG.offline ? 'Connection lost, trying again' : AG.stopping ? 'Stopping' : busyTool ? (TOOL_VERB[busyTool.name] || 'Working') : lastP && lastP.kind === 'text' ? 'Writing the answer' : lastP && lastP.kind === 'thinking' ? 'Thinking' : 'Starting';
+      const phase = AG.offline ? 'No contact with the dashboard, trying again' : AG.again ? AG.again : AG.stopping ? 'Stopping' : busyTool ? (TOOL_VERB[busyTool.name] || 'Working') : lastP && lastP.kind === 'text' ? 'Writing the answer' : lastP && lastP.kind === 'thinking' ? 'Thinking' : 'Starting';
       const think = [...parts].reverse().find(p => p.kind === 'thinking');
       const tail = think && think.text ? think.text.trim().replace(/\s+/g, ' ').slice(-180) : '';
       const elapsed = AG.startedAt ? fmtDur((Date.now() - AG.startedAt) / 1000) : '';
@@ -201,19 +211,23 @@
     const rest = charts.filter(c => !used.has(c.id)); rest.forEach(c => { AG.charts[c.id] = c; });
     return `<div class="ag-msg bot"><div class="ag-av">AI</div><div class="ag-body">
       <details class="ag-trail ag-trail-done"><summary class="ag-sumline">${summaryLine(sm)}<span class="ag-open">Research trail</span></summary>${checklist(steps)}${detail ? `<div class="ag-trail-d">${detail}</div>` : ''}</details>
-      ${notes}${answerC || '<div class="ag-note">No answer text.</div>'}${rest.length ? `<div class="ag-gallery">${rest.map(figHtml).join('')}</div>` : ''}${filesHtml(parts)}</div></div>`;
+      ${answerC || (notes ? '' : '<div class="ag-note">No answer text.</div>')}${notes}${it === AG.display[AG.display.length - 1] && canResume() ? '<button class="btn primary ag-go" data-resume>Continue</button>' : ''}${rest.length ? `<div class="ag-gallery">${rest.map(figHtml).join('')}</div>` : ''}${filesHtml(parts)}</div></div>`;
   }
   // The finished conversation is only redrawn when it changes; the live answer is redrawn while it grows. The view follows
   // new text until you scroll up, and starts following again when you return to the bottom.
+  const canResume = () => { const it = AG.display[AG.display.length - 1]; return !AG.running && !AG.sending && !!AG.thread && it && it.role === 'assistant' && it.summary && ['interrupted', 'error', 'limit', 'stopped'].includes(it.summary.status); };
   function drawMsgs() {
     const box = $('#ag-msgs'); if (!box) return;
     if (!$('#ag-hist', box)) { box.innerHTML = '<div id="ag-hist"></div><div id="ag-live"></div>'; AG.histKey = null; }
     const hist = $('#ag-hist', box), live = $('#ag-live', box), top = box.scrollTop;
-    const key = `${AG.thread}|${AG.display.length}|${AG.running}|${AG.start}`;
+    const key = `${AG.thread}|${AG.display.length}|${AG.running}|${AG.start}|${AG.loadErr}`;
     if (AG.histKey !== key || AG.histRef !== AG.display) {
       AG.histKey = key; AG.histRef = AG.display;
-      hist.innerHTML = AG.display.map(it => itemHtml(it, false)).join('') || (AG.live ? '' : AG.start === 'money' ? '<div class="ag-empty"><div class="ag-empty-t">Your money analyst</div><p>Goes through your accounts and payments: what comes in, where it goes, which costs return and what you can invest.</p></div>' : `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`);
+      if (AG.loadErr) hist.innerHTML = `<div class="ag-empty"><div class="ag-empty-t">This conversation did not load</div><p>${esc(AG.loadErr)}</p><button class="btn primary" data-reload>Try again</button></div>`;
+      else hist.innerHTML = AG.display.map(it => itemHtml(it, false)).join('') || (AG.live ? '' : AG.start === 'money' ? '<div class="ag-empty"><div class="ag-empty-t">Your money analyst</div><p>Goes through your accounts and payments: what comes in, where it goes, which costs return and what you can invest.</p></div>' : `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`);
       plotAgCharts(hist);
+      $$('[data-resume]', hist).forEach(b => b.addEventListener('click', () => agResume()));
+      $$('[data-reload]', hist).forEach(b => b.addEventListener('click', () => openThread(AG.thread)));
     }
     const sel = getSelection(), selecting = sel && !sel.isCollapsed && live.contains(sel.anchorNode);
     if (!AG.live) live.innerHTML = '';
@@ -233,7 +247,7 @@
     btn.textContent = AG.running ? 'Steer' : 'Send'; btn.disabled = !!AG.sending || AG.stopping || (AG.cfg && !AG.cfg.configured);
     stop.hidden = !AG.running; stop.disabled = AG.stopping; stop.textContent = AG.stopping ? 'Stopping…' : 'Stop';
     ta.placeholder = AG.running ? 'Give it a new direction while it works, e.g. “focus on Europe” or “skip the news”…' : 'Ask for research, a deep-dive, or to remember something about you…  (Enter to send, Shift+Enter for a new line)';
-    const fresh = !AG.running && !AG.display.length; $('.ag-quick').hidden = !fresh; const kb0 = $('#ag-kind'); kb0.hidden = !fresh || !(AG.cfg && AG.cfg.bank_data); const mny = (fresh ? AG.start : AG.mode) === 'money';
+    const fresh = !AG.running && !AG.display.length && !AG.loadErr && !AG.choosing; $('.ag-quick').hidden = !fresh; const kb0 = $('#ag-kind'); kb0.hidden = !fresh || !(AG.cfg && AG.cfg.bank_data); const mny = (AG.display.length || AG.running ? AG.mode : AG.start) === 'money';
     $('.ag-title').textContent = mny ? 'My money' : 'Research agent'; if (AG.cfg && AG.cfg.configured) $('#ag-cfg').textContent = mny ? 'Reads your accounts and payments. No web access, and nothing is changed.' : agCfgText();
     if (mny && !AG.running) ta.placeholder = 'Ask about your income, spending, subscriptions or savings…';
     $('#ag-latest').hidden = AG.follow;
@@ -250,11 +264,13 @@
   function agAsk(text, mode = '') {
     if (!LIVE) { location.hash = 'agent'; return; }
     if (AG.running || AG.sending) { location.hash = 'agent'; toast('The agent is still working. Stop it first, or send it a new direction.'); return; }
-    AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0;
+    AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0; AG.loadErr = '';
     location.hash = 'agent'; setTimeout(() => agSend(text, mode), 60);
   }
   function agentInit() {
     addEventListener('resize', fitChat);
+    setInterval(() => { if (AG.running && !document.hidden && Date.now() - AG.heard > 1500) tick(); }, 1000);
+    document.addEventListener('visibilitychange', wake); addEventListener('online', wake); addEventListener('pageshow', wake);
     const b = $('#agent-btn');
     if (b) b.addEventListener('click', () => { location.hash = 'agent'; setTimeout(() => { const i = $('#ag-input'); if (i && !AG.running) i.focus(); }, 120); });
     if (!LIVE) return;
@@ -267,6 +283,11 @@
   function applyEvent(ev) {
     const L = AG.live; if (!L) return;
     const last = L.parts[L.parts.length - 1];
+    if (ev.type === 'step') { AG.step = ev.n; AG.mark = L.parts.length; AG.again = ''; return; }
+    if (ev.type === 'again') { // this step is done once more: take off what had arrived of it
+      const k = AG.mark || 0; L.parts = [...L.parts.slice(0, k), ...L.parts.slice(k).filter(p => p.kind === 'steer')]; AG.again = ev.text || ''; return;
+    }
+    if (ev.type !== 'usage' && ev.type !== 'steer') AG.again = '';
     if (ev.type === 'thinking') { if (last && last.kind === 'thinking') last.text += ev.delta; else L.parts.push({ kind: 'thinking', text: ev.delta }); }
     else if (ev.type === 'text') { if (last && last.kind === 'text') last.text += ev.delta; else L.parts.push({ kind: 'text', text: ev.delta }); }
     else if (ev.type === 'tool_call') L.parts.push({ kind: 'tool', id: ev.id, name: ev.name, input: ev.input });
@@ -277,34 +298,65 @@
     else if (ev.type === 'error') L.parts.push({ kind: 'note', text: ev.text, error: true });
     else if (ev.type === 'file') L.parts.push({ kind: 'file', name: ev.name, mime: ev.mime, size: ev.size });
   }
+  async function finishRun() {
+    await loadThread(AG.thread); // throws when the computer cannot be reached: poll tries again, and the run keeps its place
+    if (AG.running) return;      // another device already asked the next question
+    AG.stopping = false; AG.unseen = S.tab !== 'agent';
+    try {
+      const lastA = [...AG.display].reverse().find(x => x.role === 'assistant') || {}, sm = lastA.summary || {}, ideas = sm.ideas_logged;
+      const edits = (lastA.parts || []).filter(p => p.kind === 'tool' && /^set_(rebalance_rule|rebalance_group|trade_plan)$/.test(p.name) && !p.error);
+      if (edits.length) { toast('The agent changed your dashboard · see the Trades page'); afterPlanChange(edits.some(p => p.name !== 'set_trade_plan')); }
+      loadThreads(); loadPipeline(); if (AG.side === 'journal') loadJournal(); if (AG.side === 'memory') loadMemory(); if (AG.side === 'reports') loadReports();
+      const open = AG.unseen ? ' · open Agent to read' : '';
+      toast(sm.status === 'stopped' ? 'Stopped. What it found so far is kept.' : ['error', 'interrupted', 'limit'].includes(sm.status) ? `The agent could not finish. Nothing is lost: press Continue${open}` : `Research finished${ideas ? ` · ${plural(ideas, 'idea')} logged` : ''}${open}`, ['error', 'interrupted'].includes(sm.status));
+    } catch (e) { console.error(e); }
+  }
+  // Reads what is new about the run. Whatever goes wrong here, the next round tries again: the run itself is on the computer.
   async function poll() {
     clearTimeout(AG.timer);
-    if (!AG.thread) return;
+    const id = AG.thread; if (!id || AG.polling) return;
+    AG.polling = true;
     try {
-      const r = await agGet(`/api/agent/events?thread=${encodeURIComponent(AG.thread)}&since=${AG.seq}`); AG.offline = false;
-      r.events.forEach(ev => { applyEvent(ev); if (ev.type === 'step') AG.step = ev.n; }); AG.seq = r.next;
-      if (r.usage) AG.threadCost = r.usage.cost_usd || AG.threadCost;
-      const finished = r.events.some(e => e.type === 'done') || (!r.running && r.events.length === 0 && AG.running);
-      if (finished) {
-        AG.running = false; AG.stopping = false; AG.unseen = S.tab !== 'agent'; await loadThread(AG.thread);
-        const edits = (([...AG.display].reverse().find(x => x.role === 'assistant') || {}).parts || []).filter(p => p.kind === 'tool' && /^set_(rebalance_rule|rebalance_group|trade_plan)$/.test(p.name) && !p.error);
-        if (edits.length) { toast('The agent changed your dashboard · see the Trades page'); afterPlanChange(edits.some(p => p.name !== 'set_trade_plan')); } loadThreads(); if (AG.side === 'journal') loadJournal(); if (AG.side === 'memory') loadMemory(); if (AG.side === 'reports') loadReports();
-        const lastA = [...AG.display].reverse().find(x => x.role === 'assistant'); const ideas = lastA?.summary?.ideas_logged;
-        const stopped = lastA?.summary?.status === 'stopped'; loadPipeline();
-        toast(stopped ? 'Stopped. What it found so far is kept.' : `Research finished${ideas ? ` · ${plural(ideas, 'idea')} logged` : ''}${AG.unseen ? ' · open Agent to read' : ''}`);
+      const r = await agGet(`/api/agent/events?thread=${encodeURIComponent(id)}&since=${AG.seq}`, 12000);
+      AG.heard = Date.now();
+      if (AG.thread !== id || !AG.running) return;
+      if (AG.run && r.run && r.run !== AG.run) await loadThread(id); // a newer run: start reading it from the top
+      else {
+        r.events.forEach(ev => { try { applyEvent(ev); } catch (e) { console.error('Event skipped', ev.type, e); } });
+        AG.seq = r.next; if (r.run) AG.run = r.run;
+        if (r.usage) AG.threadCost = r.usage.cost_usd || AG.threadCost;
+        if (r.events.some(e => e.type === 'done') || (!r.running && r.events.length === 0)) await finishRun();
       }
-      drawMsgs();
-    } catch (e) { AG.offline = true; drawMsgs(); }
-    if (AG.running) AG.timer = setTimeout(poll, 450);
+      AG.misses = 0;
+    } catch (e) { AG.misses = (AG.misses || 0) + 1; console.warn('Agent: no update', e); }
+    finally {
+      AG.polling = false;
+      if (AG.running) AG.timer = setTimeout(poll, AG.misses ? Math.min(8000, 700 * AG.misses) : document.hidden ? 3000 : 450);
+    }
+    tick();
   }
+  // also between rounds: the clock keeps running, and the page says so when it has had no contact for a while
+  function tick() {
+    AG.offline = AG.running && (AG.misses > 1 || Date.now() - (AG.heard || 0) > 5000) && !document.hidden;
+    try { drawMsgs(); } catch (e) { console.error(e); }
+  }
+  // back from another app, another network or sleep: look at once instead of waiting for the next round
+  const wake = () => { if (AG.running && !document.hidden) { AG.misses = 0; poll(); } };
   async function loadThread(id) {
     const t = await agGet(`/api/agent/thread?id=${encodeURIComponent(id)}`);
-    AG.thread = t.id; AG.mode = t.mode || ''; store.set('agThread', t.id); AG.threadCost = t.usage?.cost_usd || 0;
+    AG.thread = t.id; AG.mode = t.mode || ''; store.set('agThread', t.id); AG.threadCost = t.usage?.cost_usd || 0; AG.loadErr = ''; AG.run = t.run || '';
     if (t.running) { // rebuild the live answer from the event log
-      const lastA = t.display[t.display.length - 1];
-      AG.display = t.display.slice(0, -1); AG.live = { role: 'assistant', parts: [] }; AG.seq = 0; AG.running = true; AG.turnCost = 0;
-      AG.startedAt = lastA && lastA.at ? new Date(lastA.at).getTime() : Date.now(); AG.step = 0; poll();
-    } else { AG.display = t.display; AG.live = null; AG.running = false; }
+      const lastA = t.display[t.display.length - 1], has = lastA && lastA.role === 'assistant';
+      AG.display = has ? t.display.slice(0, -1) : t.display; AG.live = { role: 'assistant', parts: [] }; AG.seq = 0; AG.mark = 0; AG.again = ''; AG.heard = Date.now(); AG.running = true; AG.turnCost = 0;
+      AG.startedAt = lastA && lastA.at ? new Date(lastA.at).getTime() : Date.now(); AG.step = 0; clearTimeout(AG.timer); AG.timer = setTimeout(poll, 50);
+    } else { AG.display = t.display || []; AG.live = null; AG.running = false; }
+  }
+  // open a conversation from the list, and say so when that fails instead of showing an empty screen
+  async function openThread(id) {
+    AG.follow = true;
+    try { await loadThread(id); }
+    catch (e) { AG.thread = id; AG.display = []; AG.live = null; AG.loadErr = e.message === '404' ? 'It is no longer on your computer, or its file is damaged.' : 'The dashboard did not send it. The conversation itself is saved.'; }
+    drawMsgs(); drawSide();
   }
   async function loadThreads() { try { AG.threads = (await agGet('/api/agent/threads')).threads; drawSide(); } catch (e) { /* server offline */ } }
   async function loadMemory() { try { AG.memory = (await agGet('/api/agent/memory')).files; drawSide(); } catch (e) { /* ignore */ } }
@@ -323,13 +375,19 @@
       } catch (e) { toast('Could not send: ' + e.message, true); }
       AG.sending = false; drawControls(); return;
     }
+    await agStart({ message: text, mode }, text, mode, clear);
+  }
+  const agResume = () => { if (canResume()) { AG.follow = true; agStart({ resume: true }, '', AG.mode); } };
+  async function agStart(body, text, mode, clear) {
     AG.sending = true; drawControls();
     try {
-      const r = await agPost('/api/agent/send', { thread_id: AG.thread, message: text, snapshot: agentSnapshot(), mode });
+      const r = await agPost('/api/agent/send', { thread_id: AG.thread, snapshot: agentSnapshot(), ...body });
       if (AG.thread !== r.thread_id) { AG.display = []; AG.mode = mode; }
-      AG.thread = r.thread_id; store.set('agThread', r.thread_id);
-      AG.display = [...AG.display, { role: 'user', text }]; AG.live = { role: 'assistant', parts: [] }; AG.running = true; AG.seq = 0; AG.turnCost = 0; AG.status = 'Starting'; AG.startedAt = Date.now(); AG.step = 0; AG.unseen = false;
-      AG.sending = false; clear(); drawMsgs(); loadThreads(); poll();
+      AG.thread = r.thread_id; store.set('agThread', r.thread_id); AG.loadErr = '';
+      if (text) AG.display = [...AG.display, { role: 'user', text }];
+      Object.assign(AG, { live: { role: 'assistant', parts: [] }, running: true, seq: 0, mark: 0, run: r.run || '', again: '', misses: 0, heard: Date.now(), offline: false, turnCost: 0, status: 'Starting', startedAt: Date.now(), step: 0, unseen: false, sending: false });
+      if (clear) clear();
+      drawMsgs(); loadThreads(); poll();
     } catch (e) { toast('Could not start: ' + e.message, true); }
     AG.sending = false; drawControls();
   }
@@ -373,7 +431,7 @@
     const tabs = `<div class="ag-stabs">${[['threads', 'Chats'], ['reports', 'Reports'], ['journal', 'Journal'], ['memory', 'Memory']].map(([k, l]) => `<button data-agside="${k}" class="${AG.side === k ? 'on' : ''}">${l}</button>`).join('')}</div>`;
     let body = '';
     if (AG.side === 'threads') {
-      const stIcon = t => (t.running ? '<span class="spin-dot"></span>' : `<span class="ag-st-i ${(ST_LABEL[(t.last || {}).status] || ST_LABEL.done)[0]}">${{ stopped: '■', limit: '■', error: '!' }[(t.last || {}).status] || '✓'}</span>`);
+      const stIcon = t => (t.running ? '<span class="spin-dot"></span>' : `<span class="ag-st-i ${(ST_LABEL[(t.last || {}).status] || ST_LABEL.done)[0]}">${{ stopped: '■', limit: '■', error: '!', interrupted: '!' }[(t.last || {}).status] || '✓'}</span>`);
       body = `<button class="btn primary ag-new" id="ag-new">+ New research</button>` + (AG.threads.length ? AG.threads.map(t => `<div class="ag-th ${t.id === AG.thread ? 'on' : ''}" data-th="${esc(t.id)}"><div class="ag-th-t">${stIcon(t)}<span class="ag-th-tt">${t.mode === 'money' ? '<span class="pill">My money</span> ' : ''}${esc(t.title || 'Untitled')}</span></div>${t.running ? '<div class="ag-th-h mut">Working…</div>' : (t.last || {}).headline ? `<div class="ag-th-h">${esc(t.last.headline)}</div>` : ''}<div class="ag-th-m">${esc(F.ago(t.updated))}${(t.last || {}).ideas ? ` · ${plural(t.last.ideas, 'idea')}` : ''} · $${Number(t.cost_usd || 0).toFixed(2)}<button class="ag-x" data-del="${esc(t.id)}" title="Delete conversation" aria-label="Delete conversation">✕</button></div></div>`).join('') : '<p class="mut ag-pad">No conversations yet.</p>');
     } else if (AG.side === 'reports') {
       const rs = AG.reports; body = rs == null ? '<p class="mut ag-pad">Loading…</p>' : rs.length ? `<p class="note ag-pad">Full research write-ups the agent saved. Ask for a “deep-dive” to get one.</p>` + rs.map(r => `<details class="ag-mem ag-rep"><summary><span>${esc(r.title)}</span><span class="mut">${esc(String(r.date || '').slice(0, 10))}</span></summary><div class="ag-jr-m">${esc((r.symbols || []).join(', '))}</div><div class="ag-text">${mdToHtml(r.markdown, id => (AG.charts[id] ? figHtml(AG.charts[id]) : '<div class="ag-fig-wait">Chart: open the conversation that made this report</div>'))}</div><button class="btn ghost" data-repdel="${esc(r.id)}">Delete</button></details>`).join('') : '<p class="mut ag-pad">No reports yet. Ask for a deep-dive on a company or fund.</p>';
@@ -386,8 +444,8 @@
     $$('[data-agside]', box).forEach(b => b.addEventListener('click', () => { AG.side = b.dataset.agside; store.set('agSide', AG.side); if (AG.side === 'memory') loadMemory(); if (AG.side === 'journal') loadJournal(); if (AG.side === 'reports') loadReports(); drawSide(); }));
     $$('details.ag-rep', box).forEach(d => d.addEventListener('toggle', () => { if (d.open) plotAgCharts(d); }));
     $$('[data-repdel]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm('Delete this report?')) return; await agPost('/api/agent/report/delete', { id: b.dataset.repdel }); loadReports(); }));
-    const nb = $('#ag-new', box); if (nb) nb.addEventListener('click', () => { if (AG.running) return toast('Wait for the current research to finish, or stop it.'); AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0; drawMsgs(); drawSide(); $('#ag-input')?.focus(); });
-    $$('[data-th]', box).forEach(d => d.addEventListener('click', async e => { if (e.target.closest('[data-del]')) return; if (AG.running && d.dataset.th !== AG.thread) return toast('Wait for the current research to finish, or stop it.'); AG.follow = true; await loadThread(d.dataset.th); drawMsgs(); drawSide(); }));
+    const nb = $('#ag-new', box); if (nb) nb.addEventListener('click', () => { if (AG.running) return toast('Wait for the current research to finish, or stop it.'); AG.thread = null; store.set('agThread', null); AG.display = []; AG.live = null; AG.threadCost = 0; AG.loadErr = ''; drawMsgs(); drawSide(); $('#ag-input')?.focus(); });
+    $$('[data-th]', box).forEach(d => d.addEventListener('click', async e => { if (e.target.closest('[data-del]')) return; if (AG.running && d.dataset.th !== AG.thread) return toast('Wait for the current research to finish, or stop it.'); await openThread(d.dataset.th); }));
     $$('[data-del]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm('Delete this conversation? Memory and journal entries stay.')) return; try { await agPost('/api/agent/thread/delete', { thread_id: b.dataset.del }); if (AG.thread === b.dataset.del) { AG.thread = null; AG.display = []; AG.live = null; drawMsgs(); } loadThreads(); } catch (e) { toast('Delete failed', true); } }));
     $$('[data-memdel]', box).forEach(b => b.addEventListener('click', async () => { if (!confirm(`Delete memory file ${b.dataset.memdel}?`)) return; await agPost('/api/agent/memory/delete', { path: b.dataset.memdel }); loadMemory(); }));
   }
@@ -558,7 +616,24 @@
     ['Review my calls', 'Review the research journal: how have past ideas done versus the benchmark, what did you get right or wrong, and what do you change in your process? Update your memory with the lessons.'],
   ];
 
-  const agCfgText = () => `${AG.cfg.model} · effort ${AG.cfg.effort} · memory on · web ${AG.cfg.web_search ? 'on' : 'off'} · max $${AG.cfg.max_cost_per_turn_usd} per question`;
+  const agCfgText = () => `Remembers you · web ${AG.cfg.web_search ? 'on' : 'off'} · never trades`;
+  const modelName = id => ((AG.cfg.models || []).find(m => m.id === id) || { name: id }).name;
+  const effortName = id => ((AG.cfg.efforts || []).find(e => e.id === id) || { name: id }).name;
+  const DEPTH_NOTE = { low: 'Short thinking. Good for a quick look-up.', medium: 'A good balance for most questions.', high: 'Thinks longer and checks more. Costs more.', xhigh: 'For the hardest questions. Clearly more expensive.' };
+  // model, depth and cost limit: used from the next question on
+  function drawChoices() {
+    const b = $('#ag-model'), box = $('#ag-choices'); if (!b || !AG.cfg || !AG.cfg.models) return;
+    const c = AG.cfg, own = (list, v, name) => (list.some(x => x[0] === v) ? list : [[v, name], ...list]);
+    b.hidden = !c.configured; b.textContent = `${modelName(c.model)} · ${effortName(c.effort)}`; b.setAttribute('aria-expanded', !!AG.choosing);
+    box.hidden = !AG.choosing; if (!AG.choosing) { box.innerHTML = ''; return; }
+    const note = (c.models.find(m => m.id === c.model) || {}).note || 'Set in config.toml';
+    box.innerHTML = `<div><b>Model</b>${seg('agModel', own(c.models.map(m => [m.id, esc(m.name)]), c.model, esc(c.model)), c.model)}<span class="mut">${esc(note)}</span></div>
+      <div><b>Depth</b>${seg('agEffort', own(c.efforts.map(e => [e.id, esc(e.name)]), c.effort, esc(c.effort)), c.effort)}<span class="mut">${esc(DEPTH_NOTE[c.effort] || '')}</span></div>
+      <div><b>Cost limit per question</b>${seg('agLimit', own(c.cost_limits.map(x => ['$' + x, '$' + x.toFixed(2)]), '$' + c.max_cost_per_turn_usd, '$' + Number(c.max_cost_per_turn_usd).toFixed(2)), '$' + c.max_cost_per_turn_usd)}<span class="mut">From here on it gets no more data and writes its answer, which can take it a little over.</span></div>
+      <p class="mut">Used from your next question on.</p>`;
+    const pick = d => async () => { try { AG.cfg = await agPost('/api/agent/settings', d); } catch (e) { toast('Could not save: ' + e.message, true); } drawChoices(); };
+    bindSegs(box, { agModel: v => pick({ model: v })(), agEffort: v => pick({ effort: v })(), agLimit: v => pick({ max_cost_per_turn_usd: Number(String(v).slice(1)) })() });
+  }
   function renderAgent(el) {
     if (!LIVE) {
       el.innerHTML = card('Research agent', `<p>The agent runs in the live dashboard, because it needs the local server to call the Claude API with the key in <code>.env</code> (the key never goes to the browser). Run <code>python -m portfolio_dashboard serve</code> and come back to this tab.</p>`);
@@ -568,7 +643,8 @@
       <div class="ag-wrap">
         <aside class="ag-side card" id="ag-side"></aside>
         <section class="ag-main card">
-          <div class="ag-head"><div><div class="ag-title">Research agent</div><div class="card-s" id="ag-cfg">Connecting…</div></div><div class="card-s" id="ag-cost"></div></div>
+          <div class="ag-head"><div><div class="ag-title">Research agent</div><div class="card-s" id="ag-cfg">Connecting…</div></div><div class="ag-head-r"><button class="btn ghost" id="ag-model" aria-controls="ag-choices" aria-expanded="false" title="Choose the model, how deep it thinks and the cost limit" hidden></button><div class="card-s" id="ag-cost"></div></div></div>
+          <div id="ag-choices" hidden></div>
           <div class="ag-scroll"><div class="ag-msgs" id="ag-msgs" tabindex="0" aria-label="Conversation"></div><button class="btn" id="ag-latest" hidden>↓ Latest</button></div>
           <div id="ag-kind" hidden>${seg('agKind', [['', 'Research'], ['money', 'My money']], AG.start)}</div>
           <div class="ag-quick"></div>
@@ -577,6 +653,7 @@
       </div>`;
     AG.unseen = false;
     AG.follow = true; fitChat(); drawSide(); drawMsgs();
+    $('#ag-model', el).addEventListener('click', () => { AG.choosing = !AG.choosing; drawChoices(); drawControls(); });
     const ta = $('#ag-input', el);
     ta.addEventListener('input', () => { AG.draft = ta.value; });
     ta.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); agSend(ta.value); } });
@@ -595,9 +672,9 @@
       try {
         AG.cfg = await agGet('/api/agent/status');
         const c = $('#ag-cfg'); if (c) c.textContent = AG.cfg.configured ? agCfgText() : 'ANTHROPIC_API_KEY missing in .env';
-        drawControls();
+        drawControls(); drawChoices();
       } catch (e) { const c = $('#ag-cfg'); if (c) c.textContent = 'Server unavailable'; }
       loadThreads();
-      if (AG.thread && !AG.display.length && !AG.running) { try { await loadThread(AG.thread); drawMsgs(); } catch (e) { AG.thread = null; store.set('agThread', null); } }
+      if (AG.thread && !AG.display.length && !AG.running) { try { await loadThread(AG.thread); } catch (e) { if (e.message === '404') { AG.thread = null; store.set('agThread', null); } else AG.loadErr = 'The dashboard did not send it. The conversation itself is saved.'; } drawMsgs(); }
     })();
   }

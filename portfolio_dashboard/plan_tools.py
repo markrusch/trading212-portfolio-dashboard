@@ -10,7 +10,6 @@ from the dashboard. The agent cannot edit code, other settings, or trade.
 from __future__ import annotations
 
 import json
-import os
 import re
 import threading
 import tomllib
@@ -18,7 +17,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from .config import CACHE_DIR, agent_dir, plan_file, report_file, targets_file
+from .config import CACHE_DIR, agent_dir, plan_file, replace_file, report_file, targets_file
 
 _lock = threading.RLock()
 
@@ -75,7 +74,7 @@ def _held() -> dict:
 def _atomic_write(path: Path, text: str) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    replace_file(tmp, path)
 
 
 def _log_change(fname: str, old_text: str | None, kind: str, summary: str, reason: str, source: str) -> dict:

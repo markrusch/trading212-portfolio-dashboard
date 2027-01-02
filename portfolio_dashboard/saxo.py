@@ -21,6 +21,7 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse
 
 import requests
 
+from .config import replace_file
 from .readonly import NotAllowed, ReadOnlyApi
 
 HOSTS = {"live": ("https://live.logonvalidation.net", "https://gateway.saxobank.com/openapi"),
@@ -65,7 +66,7 @@ class TokenStore:
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(rec, f)
-        os.replace(tmp, self.file)
+        replace_file(tmp, self.file)
         return rec
 
     @contextmanager

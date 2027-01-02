@@ -5,7 +5,7 @@ Runs inside the local dashboard server only; the Anthropic API key (ANTHROPIC_AP
 browser. One background thread per running conversation; the page polls for events.
 
 Design choices (see the Method tab):
-- Claude Opus 5.5, adaptive thinking (summaries shown), effort from config.toml, server-side refusal fallback.
+- Claude Opus 5.6 by default, adaptive thinking (summaries shown); model, effort and cost limit are set on the page or in config.toml.
 - Manual streaming tool loop: append-only history (thinking blocks are replayed unchanged), tool calls run in
   parallel and their results go back in one message, pause_turn is resumed, truncated tool calls are answered with
   an error so the history stays valid.
@@ -30,7 +30,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import datetime
 from pathlib import Path
 
-from .config import CONFIG_FILE, ROOT, agent_dir, is_demo
+from .config import CONFIG_FILE, ROOT, agent_dir, is_demo, plain_json, replace_file
 from . import money_tools as MT
 from . import research_tools as RT
 
@@ -53,12 +53,21 @@ def files_dir() -> Path:
     return d
 
 
-DEFAULTS = {"model": "claude-opus-5-5", "effort": "high", "max_steps": 30, "max_cost_per_turn_usd": 3.0,
+DEFAULTS = {"model": "claude-opus-5-6", "effort": "medium", "max_steps": 30, "max_cost_per_turn_usd": 3.0,
             "max_tokens": 32000, "web_search": True, "phone_questions_per_day": 10,
             "bank_data": False, "joint_payments": False}
-# $ per million tokens: input, output, cache write (5 min), cache read
-PRICES = {"claude-opus-5-5": (4.0, 20.0, 5.0, 0.20), "claude-fable-5-2": (8.0, 40.0, 10.0, 0.20),
-          "claude-sonnet-5-5": (2.0, 10.0, 2.5, 0.10), "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01)}
+# What the page offers. Prices in $ per million tokens: input, output, cache write (5 min), cache read.
+MODELS = [
+    {"id": "claude-opus-5-6", "name": "Opus 5.6", "note": "Best for research", "prices": (4.0, 20.0, 5.0, 0.20)},
+    {"id": "claude-sonnet-5-6", "name": "Sonnet 5.6", "note": "Half the price of Opus, for everyday questions", "prices": (2.0, 10.0, 2.5, 0.10)},
+    {"id": "claude-haiku-5-5", "name": "Haiku 5.5", "note": "Cheapest and fastest, for simple look-ups", "prices": (0.10, 0.50, 0.125, 0.01)},
+    {"id": "claude-fable-5-2", "name": "Fable 5.2", "note": "Most thorough, twice the price of Opus", "prices": (8.0, 40.0, 10.0, 0.20)},
+]
+PRICES = {**{m["id"]: m["prices"] for m in MODELS}, "claude-opus-5-5": (4.0, 20.0, 5.0, 0.20), "claude-sonnet-5-5": (2.0, 10.0, 2.5, 0.10)}
+EFFORTS = [{"id": "low", "name": "Quick"}, {"id": "medium", "name": "Normal"}, {"id": "high", "name": "Deep"}, {"id": "xhigh", "name": "Very deep"}]
+COST_LIMITS = [0.5, 1.0, 2.0, 3.0, 5.0]
+OLDER_MODEL = "claude-opus-5-5"     # used when this key has no access to the chosen model
+SEARCH_PRICE = 0.01                 # $ per web search
 
 SYSTEM_PROMPT = """You are the private research analyst for one investor: a European retail investor who runs a Trading 212 \
 account in EUR (UCITS ETFs, occasionally single stocks) and a personal portfolio dashboard. You work for this one person \
@@ -235,14 +244,44 @@ SEED_MEMORY = """# Investor profile (seeded with the dashboard's defaults; updat
 
 
 # ---------------------------------------------------------------- config & client
+def _choices_file() -> Path:
+    return agent_dir() / "settings.json"
+
+
+def _valid_choices(d) -> dict:
+    """Only what the page offers, so neither the file nor the phone can set anything else."""
+    d = d if isinstance(d, dict) else {}
+    ok = {"model": [m["id"] for m in MODELS], "effort": [e["id"] for e in EFFORTS], "max_cost_per_turn_usd": COST_LIMITS}
+    return {k: d[k] for k, allowed in ok.items() if k in d and not isinstance(d[k], (bool, list, dict)) and d[k] in allowed}
+
+
 def agent_settings() -> dict:
+    """config.toml, then what was chosen on the page."""
     import tomllib
     try:
         with open(CONFIG_FILE, "rb") as f:
             cfg = (tomllib.load(f).get("agent") or {})
     except Exception:
         cfg = {}
-    return {**DEFAULTS, **cfg}
+    try:
+        chosen = _valid_choices(json.loads(_choices_file().read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        chosen = {}
+    return {**DEFAULTS, **cfg, **chosen}
+
+
+def choose(d: dict) -> dict:
+    """Save a model, effort or cost limit picked on the page. Used from the next question on."""
+    new = _valid_choices(d)
+    if new:
+        try:
+            old = _valid_choices(json.loads(_choices_file().read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            old = {}
+        tmp = _choices_file().with_suffix(".tmp")
+        tmp.write_text(json.dumps({**old, **new}, indent=1), encoding="utf-8")
+        replace_file(tmp, _choices_file())
+    return agent_settings()
 
 
 def api_key_present() -> bool:
@@ -252,6 +291,7 @@ def api_key_present() -> bool:
 
 
 _client = None
+SILENCE = 240.0         # seconds without a word from the API before a step is tried again
 
 
 def client():
@@ -260,7 +300,9 @@ def client():
         import anthropic
         from dotenv import load_dotenv
         load_dotenv(ROOT / ".env")
-        _client = anthropic.Anthropic(max_retries=4, timeout=600.0)
+        # The API sends a sign of life while the model thinks, so silence for this long means the connection is gone
+        # (laptop asleep, other network). Trying again is done per step in _ask, where the page can show it.
+        _client = anthropic.Anthropic(max_retries=1, timeout=anthropic.Timeout(SILENCE, connect=15.0, pool=15.0))
     return _client
 
 
@@ -346,6 +388,7 @@ class Thread:
         self.inbox: list[str] = []         # directions sent while it works
         self.live: dict = {}               # the answer being written
         self.lock = threading.Lock()
+        self.run = ""                      # which run the events belong to
 
     @property
     def path(self) -> Path:
@@ -355,8 +398,15 @@ class Thread:
         self.updated = datetime.now().isoformat(timespec="seconds")
         data = {k: getattr(self, k) for k in ("id", "title", "mode", "created", "updated", "messages", "display", "usage", "last", "files")}
         tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, default=str), encoding="utf-8")
-        os.replace(tmp, self.path)
+        tmp.write_text(plain_json(data), encoding="utf-8")
+        replace_file(tmp, self.path)
+
+    def keep(self):
+        """Save during a run. A file that cannot be written now must not end the research; the next step tries again."""
+        try:
+            self.save()
+        except Exception as exc:
+            log.warning("Could not save conversation %s yet: %s", self.id, exc)
 
     @classmethod
     def load(cls, tid: str) -> "Thread | None":
@@ -365,11 +415,30 @@ class Thread:
         p = thread_file(tid)
         if not p:
             return None
-        d = json.loads(p.read_text(encoding="utf-8"))
-        t = cls(d["id"])
+        try:
+            d = json.loads(p.read_text(encoding="utf-8"))
+            t = cls(d["id"])
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            log.error("Conversation %s cannot be read: %s", tid, exc)
+            return None
         for k in ("title", "mode", "created", "updated", "messages", "display", "usage", "last", "files"):
             setattr(t, k, d.get(k, getattr(t, k)))
+        t._close_interrupted()
         return t
+
+    def _close_interrupted(self):
+        """The dashboard stopped (restart, computer off) while this was being answered: say so, and offer to continue."""
+        if self.last.get("status") != "running":
+            return
+        if not self.display or self.display[-1].get("role") != "assistant":
+            self.display.append({"role": "assistant", "parts": [], "at": self.updated})
+        d = self.display[-1]
+        for p in d["parts"]:
+            if p.get("kind") == "tool" and p.get("summary") is None:
+                p["summary"] = "stopped"
+        d["parts"].append({"kind": "note", "text": "The dashboard was restarted or switched off while this was running. Everything up to that point is kept."})
+        d["summary"] = {**_run_summary(d, time.time(), d.get("cost_usd") or 0, d.get("steps") or 0, "interrupted"), "duration_s": None}
+        self.last = {**self.last, "status": "interrupted", "headline": d["summary"]["headline"]}
 
     def emit(self, ev: dict):
         ev["seq"] = len(self.events)
@@ -417,7 +486,9 @@ def list_threads() -> list[dict]:
             except Exception:
                 continue
         t = _threads.get(hit[1]["id"])
-        out.append({**hit[1], "running": bool(t and t.running)})
+        running = bool(t and t.running)
+        last = {**hit[1]["last"], "status": "interrupted"} if hit[1]["last"].get("status") == "running" and not running else hit[1]["last"]
+        out.append({**hit[1], "last": last, "running": running})
     return out
 
 
@@ -458,9 +529,12 @@ def _tools(cfg: dict, mode: str = "") -> list[dict]:
 
 
 def _cost(model: str, u) -> float:
-    pi, po, pw, pr = PRICES.get(model, PRICES["claude-opus-5-5"])
-    return ((u.input_tokens or 0) * pi + (u.output_tokens or 0) * po + (getattr(u, "cache_creation_input_tokens", 0) or 0) * pw
-            + (getattr(u, "cache_read_input_tokens", 0) or 0) * pr) / 1e6
+    pi, po, pw, pr = PRICES.get(model, PRICES[OLDER_MODEL])
+    fresh, write, read = u.input_tokens or 0, getattr(u, "cache_creation_input_tokens", 0) or 0, getattr(u, "cache_read_input_tokens", 0) or 0
+    if model == "claude-haiku-5-5" and fresh + write + read > 100_000:     # Haiku costs five times as much for long conversations
+        pi, po, pw, pr = pi * 5, po * 5, pw * 5, pr * 5
+    searches = getattr(getattr(u, "server_tool_use", None), "web_search_requests", 0) or 0
+    return (fresh * pi + (u.output_tokens or 0) * po + write * pw + read * pr) / 1e6 + searches * SEARCH_PRICE
 
 
 def _context_note() -> str:
@@ -476,6 +550,15 @@ def _context_note() -> str:
 
 
 def _summarise_result(name: str, text: str) -> str:
+    """One line for the page. Never the reason a run fails: an unexpected shape only costs the line."""
+    try:
+        return _summary_line(name, text)
+    except Exception:
+        log.warning("No summary for a %s result", name, exc_info=True)
+        return f"{len(text):,} characters of data"
+
+
+def _summary_line(name: str, text: str) -> str:
     try:
         d = json.loads(text)
     except Exception:
@@ -591,20 +674,13 @@ def file_path(tid: str, name: str) -> Path | None:
     return p if str(p).startswith(str(root) + os.sep) and p.is_file() else None
 
 
-def _run_summary(disp: dict, t0: float, cost: float, steps: int) -> dict:
+def _run_summary(disp: dict, t0: float, cost: float, steps: int, status: str = "done") -> dict:
     """What a run did, in counts and one headline sentence (shown when the trail is collapsed)."""
     tools = [p for p in disp["parts"] if p.get("kind") == "tool"]
     count = lambda n: sum(1 for p in tools if p.get("name") == n)
-    secs = sorted({(p.get("input") or {}).get("symbol") for p in tools if p.get("name") == "analyze_security"} - {None})
+    secs = sorted({str((p.get("input") or {}).get("symbol") or "") for p in tools if p.get("name") == "analyze_security"} - {""})
     mem_writes = sum(1 for p in tools if p.get("name") == "memory" and (p.get("input") or {}).get("command") not in ("view", None))
     notes = [p.get("text", "") for p in disp["parts"] if p.get("kind") == "note"]
-    status = "done"
-    if any("Stopped by you" in n for n in notes):
-        status = "stopped"
-    elif any(("limit" in n.lower()) for n in notes):
-        status = "limit"
-    elif any(n for n in notes if any(w in n.lower() for w in ("error", "rejected", "declined", "denied", "network", "rate"))):
-        status = "error"
     text = " ".join(p.get("text", "") for p in disp["parts"] if p.get("kind") == "text").strip()
     m = re.search(r"\*\*Bottom line:?\*\*:?\s*(.+?)(?:\n\n|$)", text, re.S)
     head = (m.group(1) if m else text.split("\n\n")[0]).strip().replace("\n", " ")
@@ -619,24 +695,65 @@ def _run_summary(disp: dict, t0: float, cost: float, steps: int) -> dict:
             "files": [p.get("name") for p in disp["parts"] if p.get("kind") == "file"]}
 
 
-def start_turn(tid: str | None, text: str, snapshot: dict | None, mode: str = "") -> Thread:
+RESUME = ("[The previous answer did not finish: the connection, the dashboard or a limit ended it. Continue from where you stopped. Use what you "
+          "already found instead of looking it up again, and finish with the complete answer to my last question.]")
+
+
+def start_turn(tid: str | None, text: str, snapshot: dict | None, mode: str = "", resume: bool = False) -> Thread:
+    """Answer a question, or with resume=True finish the previous one."""
     t = get_thread(tid)
+    if resume and not t.messages:
+        raise RuntimeError("There is nothing to continue here. Ask the question again.")
     if "money" in (t.mode, "" if t.messages else mode) and not MT.enabled():
         raise RuntimeError("The agent has no access to your bank data. Set bank_data = true under [agent] in config.toml.")
     with t.lock:
         if t.running:
             raise RuntimeError("This conversation is still working; wait or stop it first.")
         t.running, t.cancel, t.closing = True, False, False
-        t.events, t.inbox, t.live = [], [], {}
-    if snapshot:
-        RT.save_snapshot(snapshot)
-    if not t.messages:
-        t.mode = mode if mode in ("scout", "money") else ""
-        t.title = (text.strip().splitlines() or ["New research"])[0][:80]
-    t.display.append({"role": "user", "text": text, "at": datetime.now().isoformat(timespec="seconds")})
-    t.save()
-    threading.Thread(target=_run, args=(t, text), daemon=True).start()
+        t.events, t.inbox, t.live, t.run = [], [], {}, uuid.uuid4().hex[:8]
+    try:
+        if snapshot:
+            RT.save_snapshot(snapshot)
+        if not t.messages:
+            t.mode = mode if mode in ("scout", "money") else ""
+            t.title = (text.strip().splitlines() or ["New research"])[0][:80]
+        # the scout only does the first answer; a reply such as "now test it" goes to the analyst, who has all tools
+        scout = t.mode == "scout" and (bool(t.last.get("scout")) if resume else not any(m["role"] == "assistant" for m in t.messages))
+        _repair(t.messages)
+        if resume:
+            t.messages.append({"role": "user", "content": [{"type": "text", "text": RESUME}]})
+        else:
+            t.display.append({"role": "user", "text": text, "at": datetime.now().isoformat(timespec="seconds")})
+            t.messages.append({"role": "user", "content": [{"type": "text", "text": _context_note()}, {"type": "text", "text": text}]})
+        t.last = {"status": "running", "headline": "", "at": datetime.now().isoformat(timespec="seconds"), "scout": scout}
+        t.keep()
+        threading.Thread(target=_run, args=(t, scout), daemon=True).start()
+    except BaseException:
+        t.running = False
+        raise
     return t
+
+
+def _repair(messages: list) -> None:
+    """Make a history that was cut off anywhere acceptable to the API again. Only the unanswered end is touched: earlier
+    messages must stay exactly as they were sent."""
+    while messages:
+        last = messages[-1]
+        blocks = [b for b in last["content"] if isinstance(b, dict)] if isinstance(last["content"], list) else []
+        if last["role"] == "system":                        # a wrap-up notice nobody answered
+            messages.pop()
+            continue
+        if last["role"] != "assistant":
+            return
+        done = {b.get("tool_use_id") for b in blocks}
+        if not last["content"] or any(b.get("type") == "server_tool_use" and b.get("id") not in done for b in blocks):
+            messages.pop()                                  # stopped halfway a web search: that step is done again
+            continue
+        calls = [b["id"] for b in blocks if b.get("type") == "tool_use"]
+        if calls:
+            messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": x, "is_error": True,
+                                                           "content": "Interrupted before the result arrived."} for x in calls]})
+        return
 
 
 def stop_turn(tid: str) -> bool:
@@ -666,6 +783,10 @@ def _take_directions(t: Thread) -> list[dict]:
     return [{"type": "text", "text": f"[New direction from the investor, sent while you work. Adjust course now.] {x}"} for x in new]
 
 
+class Silence(Exception):
+    """The connection is open but nothing has come through for too long."""
+
+
 def _stream(t: Thread, request: dict, partial: dict):
     """Yield ("event", e) and at the end ("final", message). Reading happens in its own thread, so a stop takes effect
     at once, also while the model thinks or searches in silence. Ends without a final message when stopped."""
@@ -686,12 +807,16 @@ def _stream(t: Thread, request: dict, partial: dict):
             q.put(("error", exc))
 
     threading.Thread(target=read, daemon=True).start()
+    heard = time.monotonic()
     try:
         while not t.cancel:
             try:
                 kind, val = q.get(timeout=0.2)
             except queue.Empty:
+                if time.monotonic() - heard > 2.5 * SILENCE:
+                    raise Silence() from None
                 continue
+            heard = time.monotonic()
             if kind == "error":
                 raise val
             yield kind, val
@@ -701,184 +826,345 @@ def _stream(t: Thread, request: dict, partial: dict):
         stopped.set()
 
 
+# Waits before a step is tried again, in seconds: about twelve minutes in all, enough for a busy API, a change of network
+# or a laptop that was closed for a moment.
+WAITS = (2, 5, 15, 30, 60, 120, 180, 300)
+
+
+def _error_type(exc) -> str:
+    body = getattr(exc, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    return str((err if isinstance(err, dict) else {}).get("type") or "")
+
+
+def _temporary(exc: BaseException) -> bool:
+    """Whether the same request can succeed a little later."""
+    import anthropic
+    if isinstance(exc, anthropic.APIStatusError):
+        return exc.status_code in (408, 409, 429) or exc.status_code >= 500 or _error_type(exc) in ("overloaded_error", "api_error", "rate_limit_error", "timeout_error")
+    return isinstance(exc, (anthropic.APIConnectionError, ConnectionError, TimeoutError, Silence)) or type(exc).__module__.partition(".")[0] in ("httpx", "httpx2", "httpcore", "httpcore2", "h11", "h2", "ssl")
+
+
+def _explain(exc: BaseException) -> str:
+    """A failure in plain words, with what to do about it."""
+    import anthropic
+    msg = str(getattr(exc, "message", "") or exc)
+    if isinstance(exc, anthropic.AuthenticationError):
+        return "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in .env."
+    if "credit balance" in msg.lower():
+        return "Your Anthropic credit is used up. Add credit in the Anthropic Console, then press Continue."
+    if isinstance(exc, anthropic.PermissionDeniedError):
+        return f"Your Anthropic account does not allow this: {msg[:200]}"
+    if "prompt is too long" in msg.lower():
+        return "This conversation has become too long. Start a new one; the agent's memory and journal stay."
+    if isinstance(exc, anthropic.RateLimitError):
+        return "The Anthropic API keeps refusing because of its rate limit. Press Continue in a few minutes."
+    if _temporary(exc):
+        return ("The Anthropic API is overloaded or out of order." if isinstance(exc, anthropic.APIStatusError) else "The connection to the Anthropic API was lost.") + " Everything so far is kept; press Continue to go on."
+    if isinstance(exc, anthropic.APIStatusError):
+        return f"The Anthropic API refused the request: {msg[:300]}"
+    return f"Something went wrong in the dashboard ({type(exc).__name__}). It is in logs/run.log. Press Continue to try again."
+
+
+_without: dict[str, set] = {}       # per model: optional parts of a request it turned out not to accept
+
+
+def _request(cfg: dict, model: str, system: list, tools: list, messages: list) -> dict:
+    off = _without.setdefault(model, {"fallbacks"} if "haiku" in model else set())
+    if "allowed_callers" in off:
+        tools = [{**x, "allowed_callers": ["direct"]} if x["name"] in ("web_search", "web_fetch") else x for x in tools]
+    thinking, betas = {"type": "adaptive", "display": "summarized"}, []
+    r = dict(model=model, max_tokens=int(cfg["max_tokens"]), system=system, tools=tools, messages=messages, thinking=thinking, cache_control={"type": "ephemeral"})
+    if "effort" not in off:
+        r["output_config"] = {"effort": cfg["effort"]}
+    if "block_binding" not in off:      # instructions and tools change with an update or a setting; older conversations must go on
+        thinking["block_binding"] = {"prefix_mismatch_behavior": "drop_block"}
+        betas.append("thinking-binding-controls-2026-08-01")
+    if "fallbacks" not in off:
+        r["fallbacks"] = "default"
+        betas.append("server-side-fallback-2026-07-01")
+    return {**r, "betas": betas} if betas else r
+
+
+def _adapt(exc: BaseException, model: str) -> bool:
+    """Leave out an optional part this model refuses, so a change at the API does not stop the agent."""
+    import anthropic
+    if not isinstance(exc, anthropic.BadRequestError):
+        return False
+    msg, off = str(exc).lower(), _without.setdefault(model, set())
+    for key, words in {"allowed_callers": ("allowed_callers",), "block_binding": ("block_binding", "thinking-binding"), "fallbacks": ("fallback",), "effort": ("effort",)}.items():
+        if key not in off and any(w in msg for w in words):
+            off.add(key)
+            log.warning("%s does not accept %s; going on without it", model, key)
+            return True
+    return False
+
+
+def _ask(t: Thread, disp: dict, request, spent) -> object | None:
+    """One answer from the model, shown while it arrives. Tries again when the connection or the API fails; what had arrived
+    of the failed attempt is taken off the page first. None when stopped."""
+    mark, tries, garbled = len(disp["parts"]), 0, 0
+    while True:
+        partial: dict = {}
+        words = [0]
+        try:
+            for kind, ev in _stream(t, request(), partial):
+                if kind == "final":
+                    return ev
+                _show(t, disp, ev, words)
+            spent(partial, words[0])
+            return None                                     # stopped: the input and the words so far are still billed
+        except Exception as exc:
+            spent(partial, words[0])
+            if isinstance(exc, ValueError) and garbled < 2:         # tool input the SDK could not read at all: ask again
+                garbled, wait, why = garbled + 1, 0, "A garbled tool call"
+            elif request.adapt(exc):
+                wait, why = 0, ""
+            elif _temporary(exc) and tries < len(WAITS):
+                after = getattr(getattr(exc, "response", None), "headers", None) or {}
+                asked = str(after.get("retry-after") or "")
+                wait, tries = max(WAITS[tries], min(int(asked), 300) if asked.isdecimal() else 0), tries + 1
+                why = "The Anthropic API is busy" if getattr(exc, "status_code", None) else "Connection lost"
+                log.warning("Agent %s: %s (%s), trying again in %s s (%s of %s)", t.id, type(exc).__name__, getattr(exc, "status_code", None) or _error_type(exc) or "network", wait, tries, len(WAITS))
+            else:
+                raise
+        with t.lock:
+            disp["parts"][mark:] = [p for p in disp["parts"][mark:] if p.get("kind") == "steer"]
+            t.emit({"type": "again", "text": f"{why}. Trying again{f' in {wait} seconds' if wait else ''}" if why else ""})
+        until = time.monotonic() + wait
+        while time.monotonic() < until:
+            if t.cancel:
+                return None
+            time.sleep(0.1)
+
+
+def _show(t: Thread, disp: dict, ev, words: list) -> None:
+    """Put a piece of the answer on the page."""
+    parts, et = disp["parts"], ev.type
+    if et in ("thinking", "text"):
+        new = ev.thinking if et == "thinking" else ev.text
+        words[0] += len(new)
+        if not parts or parts[-1]["kind"] != et:
+            parts.append({"kind": et, "text": ""})
+        parts[-1]["text"] += new
+        t.emit({"type": et, "delta": new})
+    elif et == "content_block_stop":
+        b = ev.content_block
+        if b.type in ("tool_use", "server_tool_use"):
+            inp = b.input if isinstance(b.input, dict) else {}
+            t.emit({"type": "tool_call", "id": b.id, "name": b.name, "input": inp})
+            parts.append({"kind": "tool", "id": b.id, "name": b.name, "input": inp})
+        elif b.type.endswith("_tool_result") and getattr(b, "tool_use_id", None):
+            more = {}
+            if b.type == "web_search_tool_result":
+                hits = [{"title": getattr(r, "title", ""), "url": getattr(r, "url", "")} for r in b.content] if isinstance(b.content, list) else []
+                t.usage["web_searches"] += 1
+                more = {"summary": f"{len(hits)} results", "hits": hits[:6]}
+            else:       # web fetch and the code execution that web search uses for filtering
+                more = {"summary": "page read" if b.type == "web_fetch_tool_result" else "done"}
+            t.emit({"type": "tool_result", "id": b.tool_use_id, **more})
+            for p in parts:
+                if p.get("id") == b.tool_use_id:
+                    p.update(more)
+
+
 # Tools that write something: a stop waits for these, so the page never shows a change as undone that did happen.
 WRITES = {"memory", "log_research_note", "save_research_report", "set_rebalance_rule", "set_rebalance_group", "set_trade_plan",
           "file_idea", "move_idea", "plan_topic", "test_topic", "record_topic", "test_strategy", "save_paper"}
 
 
+SLOW = {"test_topic", "test_strategy", "get_strategy_lab"}      # long calculations over decades of prices
+
+
+def _patience(name: str) -> float:
+    return 900.0 if name in SLOW else 240.0
+
+
 def _run_tools(t: Thread, run_one, calls: list) -> list[tuple]:
-    """Run tool calls in parallel. After a stop, calls that only read are abandoned."""
+    """Run tool calls in parallel. After a stop, calls that only read are abandoned. So is a call that hangs, such as a
+    price service that never answers: the model hears about it and goes on."""
     ex = ThreadPoolExecutor(max_workers=6)
     jobs = [(b, ex.submit(run_one, b)) for b in calls]
-    out = []
+    t0, out = time.monotonic(), []
     for b, job in jobs:
         while True:
             try:
                 out.append(job.result(timeout=0.2))
                 break
             except FutureTimeout:
+                if job.done():
+                    continue
                 if t.cancel and (job.cancel() or b.name not in WRITES):
                     out.append((b, "Stopped by the investor before the result arrived.", True, []))
                     break
+                if time.monotonic() - t0 > _patience(b.name):
+                    log.warning("Agent tool %s took longer than %.0f s and was left", b.name, _patience(b.name))
+                    out.append((b, "This tool took too long and was abandoned" + (". It may still finish, so check before you do it again." if b.name in WRITES else ". Go on without it or try a smaller request."), True, []))
+                    break
+            except Exception as exc:
+                log.exception("Agent tool %s failed", b.name)
+                out.append((b, f"Error: {type(exc).__name__}", True, []))
+                break
     ex.shutdown(wait=False, cancel_futures=True)
     return out
 
 
-def _run(t: Thread, text: str):
-    import anthropic
-    cfg = agent_settings()
-    model = cfg["model"]
-    turn_cost, steps = 0.0, 0
+CLOSING = ("log_research_note", "record_topic", "move_idea")     # still allowed when the budget is used
+GO_ON = "[From the dashboard] Your answer was cut off at the length limit. Go on exactly where it stopped, without repeating anything."
+ANSWER = "[From the dashboard] You stopped without an answer. Give the investor your answer now, based on what you have."
+
+
+def _run(t: Thread, scout: bool = False):
+    turn_cost, steps, status = 0.0, 0, "done"
     t0 = time.time()
+    cfg, model = dict(DEFAULTS), ""
     disp = {"role": "assistant", "parts": [], "at": datetime.now().isoformat(timespec="seconds")}
     t.display.append(disp)
     t.live = disp
-    wrap_up_sent = False
 
     def part(kind: str, **kw):
         p = {"kind": kind, **kw}
         disp["parts"].append(p)
         return p
 
+    def fail(text: str):
+        t.emit({"type": "error", "text": text})
+        part("note", text=text, error=True)
+
+    def spent(partial: dict, letters: int):
+        """A step that did not finish: the input and the words so far are billed."""
+        nonlocal turn_cost
+        if partial.get("usage"):
+            c = _cost(model, partial["usage"]) + letters / 4 * PRICES.get(model, PRICES[OLDER_MODEL])[1] / 1e6
+            turn_cost += c
+            t.usage["cost_usd"] += c
+
     try:
         # setup inside the try: any failure must still release the conversation (finally below)
+        cfg = agent_settings()
+        model, limit = cfg["model"], float(cfg["max_cost_per_turn_usd"])
         memory = memory_tool()
-        # the scout only does the first answer; a reply such as "now test it" goes to the analyst, who has all tools
-        scout = t.mode == "scout" and not any(m["role"] == "assistant" for m in t.messages)
         money = t.mode == "money"
         tools = _tools(cfg, "scout" if scout else "money" if money else "")
         offered = {x["name"] for x in tools}
         system = [{"type": "text", "text": SCOUT_PROMPT if scout else MT.PROMPT if money else SYSTEM_PROMPT, "cache_control": {"type": "ephemeral"}}]
-        t.messages.append({"role": "user", "content": [{"type": "text", "text": _context_note()}, {"type": "text", "text": text}]})
-        while steps < cfg["max_steps"]:
+        wrap_up_sent, cut, nudged, odd = False, 0, False, 0
+
+        def request():
+            return _request(cfg, model, system, tools, t.messages)
+
+        def adapt(exc) -> bool:
+            nonlocal model
+            import anthropic
+            if isinstance(exc, anthropic.NotFoundError) and model != OLDER_MODEL:
+                log.warning("Model %s is not available to this key; using %s", model, OLDER_MODEL)
+                text = f"{model} is not available for your API key, so this answer comes from {OLDER_MODEL}."
+                model = OLDER_MODEL
+                notes.append(text)
+                return True
+            return _adapt(exc, model)
+        request.adapt = adapt
+        notes: list[str] = []
+
+        def run_one(b):
+            if b.name not in offered:
+                return b, "Error: this tool is not available in this conversation.", True, []
+            if over() and b.name not in CLOSING:
+                return b, "The budget for this question is used. Give your final answer now with what you have.", True, []
+            if b.name in MT.NAMES:
+                return b, *MT.run_tool(b.name, b.input)
+            if b.name == "memory" and money and (b.input or {}).get("command") != "view":
+                return b, "Error: memory can only be read in a My money conversation.", True, []
+            if b.name == "memory":
+                try:
+                    out = memory.call(b.input)
+                    return b, (out if isinstance(out, str) else json.dumps(out, default=str)), False, []
+                except Exception as exc:
+                    return b, f"Error: {exc}", True, []
+            return b, *RT.run_tool(b.name, b.input)
+
+        def over() -> bool:
+            return steps >= cfg["max_steps"] or turn_cost >= limit
+
+        while True:
             if t.cancel:
-                part("note", text="Stopped by you.")
+                break
+            if steps >= cfg["max_steps"] + 2 or turn_cost >= 1.4 * limit:     # had its chance to answer
+                status = "limit"
+                fail(f"Stopped at the limit for one question (${turn_cost:.2f}, {steps} steps). Press Continue to let it go on.")
                 break
             steps += 1
             t.emit({"type": "step", "n": steps})
-            text_part, think_part = None, None
-            json_retry = 0
-            while True:
-                try:
-                    final, partial = None, {}
-                    request = dict(
-                        model=model, max_tokens=int(cfg["max_tokens"]), system=system, tools=tools, messages=t.messages,
-                        thinking={"type": "adaptive", "display": "summarized"}, output_config={"effort": cfg["effort"]},
-                        cache_control={"type": "ephemeral"},
-                        betas=["server-side-fallback-2026-07-01"], fallbacks="default",
-                    )
-                    for kind, ev in _stream(t, request, partial):
-                        if kind == "final":
-                            final = ev
-                            break
-                        et = ev.type
-                        if et == "thinking":
-                            if think_part is None:
-                                think_part = part("thinking", text="")
-                            think_part["text"] += ev.thinking
-                            t.emit({"type": "thinking", "delta": ev.thinking})
-                        elif et == "text":
-                            if text_part is None:
-                                text_part = part("text", text="")
-                                think_part = None
-                            text_part["text"] += ev.text
-                            t.emit({"type": "text", "delta": ev.text})
-                        elif et == "content_block_stop":
-                            b = ev.content_block
-                            if b.type in ("tool_use", "server_tool_use"):
-                                inp = b.input if isinstance(b.input, dict) else {}
-                                t.emit({"type": "tool_call", "id": b.id, "name": b.name, "input": inp})
-                                part("tool", id=b.id, name=b.name, input=inp)
-                                text_part = think_part = None
-                            elif b.type == "web_search_tool_result":
-                                c = b.content
-                                hits = [{"title": getattr(r, "title", ""), "url": getattr(r, "url", "")} for r in c] if isinstance(c, list) else []
-                                t.usage["web_searches"] += 1
-                                t.emit({"type": "tool_result", "id": b.tool_use_id, "summary": f"{len(hits)} results", "hits": hits[:6]})
-                                for p in disp["parts"]:
-                                    if p.get("id") == b.tool_use_id:
-                                        p["summary"], p["hits"] = f"{len(hits)} results", hits[:6]
-                            elif b.type.endswith("_tool_result") and getattr(b, "tool_use_id", None):
-                                # web fetch and the code execution that web search uses for filtering
-                                summ = "page read" if b.type == "web_fetch_tool_result" else "done"
-                                t.emit({"type": "tool_result", "id": b.tool_use_id, "summary": summ})
-                                for p in disp["parts"]:
-                                    if p.get("id") == b.tool_use_id:
-                                        p["summary"] = summ
-                    break
-                except ValueError:
-                    # tool input JSON the SDK could not parse at all (eager streaming): re-issue this step, bounded
-                    json_retry += 1
-                    if json_retry > 2:
-                        raise
-                    t.emit({"type": "status", "text": "Retrying a garbled tool call…"})
-            if final is None:  # stopped mid-answer: the input and the words so far are still billed
-                if partial.get("usage"):
-                    said = sum(len(p.get("text") or "") for p in (text_part, think_part) if p)
-                    c = _cost(model, partial["usage"]) + said / 4 * PRICES.get(model, PRICES["claude-opus-5-5"])[1] / 1e6
-                    turn_cost += c
-                    t.usage["cost_usd"] += c
-                part("note", text="Stopped by you.")
+            final = _ask(t, disp, request, spent)
+            if final is None:
                 break
+            while notes:
+                fail(notes.pop())
 
-            u = final.usage
-            c = _cost(model, u)
+            u, used = final.usage, getattr(final, "model", "")
+            c = _cost(used if used in PRICES else model, u)
             turn_cost += c
             t.usage["input"] += u.input_tokens or 0
             t.usage["output"] += u.output_tokens or 0
             t.usage["cache_write"] += getattr(u, "cache_creation_input_tokens", 0) or 0
             t.usage["cache_read"] += getattr(u, "cache_read_input_tokens", 0) or 0
             t.usage["cost_usd"] += c
+            disp["cost_usd"], disp["steps"] = round(turn_cost, 4), steps
             t.emit({"type": "usage", "turn_cost": turn_cost, "thread_cost": t.usage["cost_usd"], "steps": steps})
 
-            # append the assistant turn exactly as returned (append-only history)
-            t.messages.append({"role": "assistant", "content": [b.to_dict() for b in final.content]})
-            for f in collect_files(t, t.messages[-1]["content"]):
-                part("file", **f)
-                t.emit({"type": "file", **f})
             sr = final.stop_reason
+            if sr == "schema_enforcement_failed" and odd < 2:     # not a usable answer: ask again
+                odd += 1
+                continue
+            # append the assistant turn exactly as returned (append-only history)
+            if final.content:
+                t.messages.append({"role": "assistant", "content": [b.to_dict() for b in final.content]})
+                for f in collect_files(t, t.messages[-1]["content"]):
+                    part("file", **f)
+                    t.emit({"type": "file", **f})
             if sr == "pause_turn":
-                t.save()
+                t.keep()
                 continue
             if sr == "refusal":
                 cat = getattr(getattr(final, "stop_details", None), "category", None)
-                t.emit({"type": "error", "text": f"The model declined this request ({cat or 'policy'})."})
-                part("note", text="The model declined this request.")
+                status = "error"
+                fail(f"The model declined this request ({cat or 'policy'}). Try asking it differently.")
+                break
+            if sr == "model_context_window_exceeded":
+                status = "error"
+                fail("This conversation has become too long. Start a new one; the agent's memory and journal stay.")
                 break
             tool_uses = [b for b in final.content if b.type == "tool_use"]
             if sr == "max_tokens" and tool_uses:
                 # keep history valid: answer the truncated call(s) with an error
                 t.messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": b.id, "is_error": True,
                                                                  "content": "Tool input was truncated (max_tokens). Retry with a smaller request."} for b in tool_uses]})
-                t.save()
+                for p in disp["parts"]:
+                    if p.get("id") in {b.id for b in tool_uses}:
+                        p["summary"], p["error"] = "too long, trying again", True
+                        t.emit({"type": "tool_result", "id": p["id"], "summary": p["summary"], "error": True})
+                t.keep()
                 continue
             if not tool_uses:
+                said = any(p["kind"] == "text" and p["text"].strip() for p in disp["parts"])
+                more = None
+                if sr == "max_tokens" and cut < 4:
+                    cut, more = cut + 1, GO_ON
+                elif not said and not nudged:
+                    nudged, more = True, ANSWER
                 with t.lock:  # a direction that arrives now either continues the run or is refused, never lost
-                    new = _take_directions(t)
+                    new = _take_directions(t) + ([{"type": "text", "text": more}] if more else [])
                     t.closing = not new
                 if not new:
+                    if sr == "max_tokens" or not said:
+                        status = "limit"
+                        fail("The answer is not complete. Press Continue to let it finish.")
                     break
                 t.messages.append({"role": "user", "content": new})
-                t.save()
+                t.keep()
                 continue
 
             # run tools in parallel; all results go back in ONE user message
-            def run_one(b):
-                if b.name not in offered:
-                    return b, "Error: this tool is not available in this conversation.", True, []
-                if b.name in MT.NAMES:
-                    return b, *MT.run_tool(b.name, b.input)
-                if b.name == "memory" and money and (b.input or {}).get("command") != "view":
-                    return b, "Error: memory can only be read in a My money conversation.", True, []
-                if b.name == "memory":
-                    try:
-                        out = memory.call(b.input)
-                        return b, (out if isinstance(out, str) else json.dumps(out, default=str)), False, []
-                    except Exception as exc:
-                        return b, f"Error: {exc}", True, []
-                txt, err, charts = RT.run_tool(b.name, b.input)
-                return b, txt, err, charts
-
             t.emit({"type": "status", "text": "Running " + ", ".join(sorted({b.name for b in tool_uses}))})
             results = _run_tools(t, run_one, tool_uses)
             blocks = []
@@ -901,41 +1187,21 @@ def _run(t: Thread, text: str):
             t.messages.append({"role": "user", "content": blocks})
 
             # budgets: tell the model to wrap up (mid-conversation system message keeps the cached prefix)
-            if not wrap_up_sent and (turn_cost >= 0.8 * cfg["max_cost_per_turn_usd"] or steps >= cfg["max_steps"] - 2):
+            if not wrap_up_sent and (turn_cost >= 0.8 * limit or steps >= cfg["max_steps"] - 2):
                 t.messages.append({"role": "system", "content": "The research budget for this turn is nearly used. Do not call any more "
                                                                 "tools except log_research_note, record_topic and move_idea; give your best final answer now."})
                 wrap_up_sent = True
-            if turn_cost >= 1.2 * cfg["max_cost_per_turn_usd"]:
-                t.emit({"type": "error", "text": f"Stopped at the cost limit (${turn_cost:.2f} this turn)."})
-                part("note", text=f"Stopped at the cost limit (${turn_cost:.2f}).")
-                break
-            t.save()
-        else:
-            part("note", text=f"Stopped after {steps} model calls (limit).")
-            t.emit({"type": "status", "text": "Step limit reached."})
-    except anthropic.AuthenticationError:
-        t.emit({"type": "error", "text": "The Anthropic API key in .env was rejected (ANTHROPIC_API_KEY)."})
-        part("note", text="API key rejected.")
-    except anthropic.PermissionDeniedError as e:
-        t.emit({"type": "error", "text": f"Permission denied by the API: {e.message}"})
-        part("note", text="Permission denied by the API.")
-    except anthropic.BadRequestError as e:
-        log.error("Agent bad request: %s", e)
-        t.emit({"type": "error", "text": f"Request rejected by the API: {e.message[:400]}"})
-        part("note", text="Request rejected by the API.")
-    except anthropic.RateLimitError:
-        t.emit({"type": "error", "text": "Rate limited by the API; try again in a minute."})
-        part("note", text="Rate limited.")
-    except anthropic.APIStatusError as e:
-        t.emit({"type": "error", "text": f"API error {e.status_code}; try again."})
-        part("note", text=f"API error {e.status_code}.")
-    except anthropic.APIConnectionError:
-        t.emit({"type": "error", "text": "Could not reach the Anthropic API (network)."})
-        part("note", text="Network error.")
+            t.keep()
+        if t.cancel and status == "done":
+            status = "stopped"
+            part("note", text="Stopped by you.")
     except Exception as exc:  # never leave the thread stuck in 'running'
-        log.exception("Agent failed")
-        t.emit({"type": "error", "text": f"{type(exc).__name__}: {exc}"})
-        part("note", text=f"Error: {exc}")
+        status = "error"
+        log.error("Agent %s failed: %s %s", t.id, type(exc).__name__, getattr(exc, "status_code", "") or "", exc_info=True)
+        try:
+            fail(_explain(exc))
+        except Exception:
+            fail("Something went wrong in the dashboard. It is in logs/run.log. Press Continue to try again.")
     finally:
         with t.lock:
             t.closing = True
@@ -947,12 +1213,14 @@ def _run(t: Thread, text: str):
                 p["summary"] = "stopped"
         disp["cost_usd"] = round(turn_cost, 4)
         disp["steps"] = steps
+        disp["model"] = model
+        t.last = {"status": status, "headline": "", "at": datetime.now().isoformat(timespec="seconds"), "scout": scout}
         try:
-            disp["summary"] = _run_summary(disp, t0, turn_cost, steps)
-            t.last = {"status": disp["summary"]["status"], "headline": disp["summary"]["headline"], "at": datetime.now().isoformat(timespec="seconds"),
-                      "ideas": disp["summary"]["ideas_logged"]}
+            disp["summary"] = _run_summary(disp, t0, turn_cost, steps, status)
+            t.last.update(headline=disp["summary"]["headline"], ideas=disp["summary"]["ideas_logged"])
         except Exception:
             log.exception("summary failed")
+        log.info("Agent %s %s: %s, %s, %d steps, %.0f s, $%.2f", t.id, status, model, cfg.get("effort"), steps, time.time() - t0, turn_cost)
         try:
             t.save()
         except Exception:
