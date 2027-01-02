@@ -25,10 +25,10 @@
   let D = null;
   let CCY = 'EUR';
   const S = {
-    tab: 'overview', bench: null, heroMode: store.get('heroMode', 'value'), mapBy: store.get('mapBy', 'day_ret'),
+    tab: 'overview', bench: null, heroMode: store.get('heroView', 'net'), mapBy: store.get('mapBy', 'day_ret'),
     ovRange: store.get('ovRange', '1Y'), ovView: store.get('ovView', 'value'), savRange: store.get('savRange', '1Y'),
     savFirst: store.get('savFirst', false), // include the first month (initial deposit) in savings analytics
-    sBucket: 'all', bLimit: 40, sSearch: '', sLimit: 60, labWin: '3Y', lab: null, range: store.get('range', '1Y'), perfMode: store.get('perfMode', 'account'),
+    sBucket: 'all', bLimit: 40, bAcc: 'all', bKind: 'all', bSearch: '', sSearch: '', sLimit: 60, labWin: '3Y', lab: null, range: store.get('range', '1Y'), perfMode: store.get('perfMode', 'account'),
     riskMode: store.get('riskMode', 'holdings'), riskWin: store.get('riskWin', '1Y'), conf: store.get('conf', 0.95),
     horizon: store.get('horizon', 1), model: 'FF5 + Momentum', mapMetric: 'weight',
     hSearch: '', hBroker: 'all', hView: 'overview', hSort: { key: 'value', dir: -1 }, tSearch: '', tSide: 'all', tLimit: 60,
@@ -1611,36 +1611,10 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
   }
 
 
-  // ------------------------------------------------------------------ ACCOUNTS
-  function renderAccounts(el) {
-    const t = T(); const b = BK; const inv = D.account.total_value;
-    if (!b || !b.linked) {
-      el.innerHTML = card('Bank accounts', `<p>${!LIVE ? 'Bank accounts are shown in the live dashboard only. They are never saved in this file.' : b ? 'No bank is linked yet. On your computer, run <code>python -m portfolio_dashboard bank setup</code>, then <code>bank link Rabobank</code>.' : 'Your bank accounts could not be read from the dashboard server.'}</p>`); return;
-    }
-    const net = b.total + inv; const ms = b.months.filter(m => m.full).slice(-12); const avg = k => (ms.length ? sum(ms.map(m => m[k])) / ms.length : NaN);
-    const buckets = {}; ms.forEach(m => Object.entries(m.buckets).forEach(([k, v]) => { buckets[k] = (buckets[k] || 0) + v; }));
-    const top = Object.entries(buckets).sort((x, y) => y[1] - x[1]).slice(0, 8); const most = top.length ? top[0][1] : 1;
-    const stat = a => (a.ended ? '<span class="badge-s warn">Approve again</span>' : a.error ? `<span class="badge-s warn">${esc(a.error)}</span>` : a.days_left < 14 ? `<span class="badge-s warn">${a.days_left} days of access left</span>` : a.as_of ? `<span class="tk">${F.ago(a.as_of)}</span>` : '<span class="tk">Not read yet</span>');
-    const row = (name, sub, value, right) => `<div class="acc-row"><div><b>${name}</b><div class="tk">${sub}</div></div><div class="acc-v"><b>${F.money(value)}</b><div>${right}</div></div></div>`;
-    const kinds = { in: 'Money in', out: '', own: 'Between own accounts' };
-    el.innerHTML = `<div class="kpis">
-        ${kpi('Net worth', F.money(net), `Investments ${F.money(inv)}, banks ${F.money(b.total)}${b.complete ? '' : ', not every account could be read'}`)}
-        ${kpi('Money in per month', F.money(avg('in')), ms.length ? `Average of ${ms.length} full months` : 'No full month yet')}
-        ${kpi('Money out per month', F.money(avg('out')), 'Your share, without transfers to yourself')}
-      </div><div class="gap"></div>
-      <div class="grid g2">
-        ${card('Accounts', `<div class="acc">${b.accounts.map(a => row(esc(a.label), `${esc(a.bank)} ··${esc(a.last4)}${a.joint ? `, joint: ${F.pct(a.share, 0)} of ${F.money(a.full)} is yours` : ''}`, a.value, stat(a))).join('')}${(D.brokers || []).length ? brokerList().map(x => row(esc(x.name), 'Investments', x.value, '')).join('') : row('Investments', '', inv, '')}</div>`)}
-        ${card('Where the money goes', top.length ? `<div class="acc">${top.map(([k, v]) => `<div class="acc-b"><span>${esc(k)}</span><b>${F.money(v / ms.length)}</b><i style="width:${(v / most * 100).toFixed(1)}%;background:${t.s[0]}"></i></div>`).join('')}</div>` : '<p class="mut">No payments read yet.</p>', 'Bank payments, average per month')}
-      </div><div class="gap"></div>
-      ${card('Payments', b.payments.length ? `<div class="acc">${b.payments.slice(0, S.bLimit).map(p => `<div class="acc-row"><div><b>${esc(p.name)}</b><div class="tk">${F.date(p.date)}, ${esc(p.account)}${p.bucket || kinds[p.kind] ? ', ' + esc(p.bucket || kinds[p.kind]) : ''}</div></div><div class="acc-v ${p.kind === 'own' ? 'mut' : p.value > 0 ? 'pos' : ''}">${F.money(p.value, 2, true)}</div></div>`).join('')}</div>${b.payments.length > S.bLimit ? '<button class="btn" id="acc-more" style="margin-top:12px">Show more</button>' : ''}` : '<p class="mut">No payments read yet.</p>', 'Your share of each payment')}
-      <p class="note">Banks are read at most every six hours. Payments with your Trading 212 card are on the Savings page and are not repeated here. Bank data never goes to the research agent, the daily email or the saved dashboard file.</p>`;
-    const more = $('#acc-more', el); if (more) more.addEventListener('click', () => { S.bLimit += 60; render(); });
-  }
-
   // ------------------------------------------------------------------ app shell
   const RENDER = { overview: renderOverview, holdings: renderHoldings, performance: renderPerformance, risk: renderRisk, factors: renderFactors, quant: renderQuant, agent: renderAgent, countries: renderCountries, savings: renderSavings, activity: renderActivity, ideas: renderIdeas, method: renderMethod, trades: renderTrades, accounts: renderAccounts };
   if (CLOUD) { delete RENDER.agent; delete RENDER.ideas; }
-  const NAV = [['', ['overview', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['accounts', 'savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]].map(([g, ks]) => [g, ks.filter(k => RENDER[k])]);
+  const NAV = [['', ['overview', 'accounts', 'trades']], ['Portfolio', ['holdings', 'performance', 'countries']], ['Analysis', ['risk', 'factors', 'quant']], ['Money', ['savings', 'activity']], ['Research', ['agent', 'ideas', 'method']]].map(([g, ks]) => [g, ks.filter(k => RENDER[k])]);
   const NAV_IC = { // 20px line icons
     overview: 'M3 10.5 10 4l7 6.5M5 9v7h10V9', trades: 'M4 7h11l-3-3M16 13H5l3 3', holdings: 'M3 4h8v6H3zM13 4h4v6h-4zM3 12h5v4H3zM10 12h7v4h-7z', performance: 'M3 15l4.5-5 3.5 3 6-8M13 5h4v4',
     countries: 'M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM3 10h14M10 3c2.5 2 2.5 12 0 14M10 3c-2.5 2-2.5 12 0 14', risk: 'M10 3l7 13H3zM10 8v4M10 14v.1', factors: 'M4 4v12M10 4v12M16 4v12M2.5 8h3M8.500 12h3M14.500 7h3', quant: 'M3 16c4 0 4-11 7-11s3 11 7 11',
@@ -1689,7 +1663,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
     $$('.tab').forEach(x => x.classList.toggle('active', x.dataset.tab === S.tab));
     $$('#nav-tabs a, #dock a').forEach(a => { const on = a.dataset.tab === S.tab; a.classList.toggle('active', on); if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
     $('#dock-more').classList.toggle('active', !DOCK.includes(S.tab));
-    $('#page-title').textContent = TAB_LABELS[S.tab]; document.title = `${TAB_LABELS[S.tab]} · Rusch-Fund`; moveThumb();
+    $('#page-title').textContent = TAB_LABELS[S.tab]; document.title = `${TAB_LABELS[S.tab]} · Rusch-Fund`; moveThumb(); drawSum();
   }
   function goTo(tab) {
     if (!RENDER[tab]) return; const same = tab === S.tab; scrolls[S.tab] = window.scrollY; S.tab = tab; tipHide(); if (!D) { markNav(); return; }
@@ -1803,7 +1777,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
   async function refresh(silent = false) {
     if (!LIVE) { window.open('http://127.0.0.1:8050/', '_blank'); toast('Opening the live dashboard. Run “python -m portfolio_dashboard serve” if it does not load.'); return; }
     if (refreshing) return;
-    const before = D && D.account.total_value;
+    const before = D && wealth().net;
     try {
       setRefreshing(true, 'Starting…');
       if (PHONE && !silent) toast('Refreshing on your computer. This takes about a minute.'); // the button has no text on a phone
@@ -1812,8 +1786,8 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
       if (st.error) { toast('Refresh failed: ' + st.error, true); return; }
       await loadReport();
       if (!silent) {
-        const d = before != null ? D.account.total_value - before : null;
-        toast(`Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${F.money(D.account.total_value)}${d != null && Math.abs(d) >= 1 ? ` (${F.money(d, 0, true)})` : ''}`);
+        const now = wealth().net; const d = before != null ? now - before : null;
+        toast(`Updated ${new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })} · ${F.money(now)}${d != null && Math.abs(d) >= 1 ? ` (${F.money(d, 0, true)})` : ''}`);
       }
     } catch (e) { toast(UNREACHABLE, true); } finally { setRefreshing(false); }
   }
@@ -1863,7 +1837,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
 
   // command palette & shortcut help ---------------------------------------------
   const TAB_LABELS = { overview: 'Overview', holdings: 'Holdings', performance: 'Performance', risk: 'Risk', factors: 'Factors', quant: 'Quant', agent: 'Agent', countries: 'Countries', savings: 'Savings', activity: 'Activity', ideas: 'Ideas', method: 'Method', trades: 'Trades', accounts: 'Accounts' };
-  const TAB_HINTS = { overview: 'Account value, what to do next, today’s moves', holdings: 'Every position, weights and P/L', performance: 'Returns against the benchmark', risk: 'Volatility, drawdowns, stress tests', factors: 'Fama-French factor loadings', quant: 'Next trades, risk models, optimiser, projection', agent: 'Research agent with memory (Claude)', countries: 'Look-through country and currency exposure', savings: 'Deposits, spending and net saving', activity: 'Orders, dividends and transfers', ideas: 'Suggestions and the portfolio lab', method: 'How every number is calculated', trades: 'This month’s orders and the plan after it', accounts: 'Net worth, bank balances and payments' };
+  const TAB_HINTS = { overview: 'All your accounts, what to do next, today’s moves', holdings: 'Every position, weights and P/L', performance: 'Returns against the benchmark', risk: 'Volatility, drawdowns, stress tests', factors: 'Fama-French factor loadings', quant: 'Next trades, risk models, optimiser, projection', agent: 'Research agent with memory (Claude)', countries: 'Look-through country and currency exposure', savings: 'Deposits, spending and net saving', activity: 'Orders, dividends and transfers', ideas: 'Suggestions and the portfolio lab', method: 'How every number is calculated', trades: 'This month’s orders and the plan after it', accounts: 'Every balance, money in and out, payments' };
   function closeModal() { const r = $('#modal-root'); if (r.firstChild) { r.innerHTML = ''; if (lastFocus) lastFocus.focus(); return true; } return false; }
   let lastFocus = null;
   function openPalette(prefill = '') {
@@ -1913,7 +1887,7 @@ const off = (D.rebalance || []).filter(r => r.status !== 'in band'); const over 
   }
   function openMore() { // phone: every page and the settings that do not fit in the top bar
     lastFocus = document.activeElement; const act = [['bench', `Compare with: ${S.bench}`], ['theme', `Theme: ${S.theme}`], ['auto', `Auto refresh: ${S.auto ? 'every 15 min' : 'off'}`], ...(PHONE ? [['lock', 'Lock now']] : [])];
-    $('#modal-root').innerHTML = `<div class="modal-scrim sheet-scrim" id="more-scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="All pages" tabindex="-1">${NAV.slice(1).map(([g, ks]) => `<div class="ng-t">${g}</div><div class="sheet-g">${ks.map(k => `<a href="#${k}" class="${k === S.tab ? 'active' : ''}">${navIcon(k)}<span>${TAB_LABELS[k]}</span></a>`).join('')}</div>`).join('')}<div class="ng-t">Settings</div><div class="sheet-s">${act.map(([k, l]) => `<button class="btn" data-act="${k}">${esc(l)}</button>`).join('')}</div></div></div>`;
+    $('#modal-root').innerHTML = `<div class="modal-scrim sheet-scrim" id="more-scrim"><div class="sheet" role="dialog" aria-modal="true" aria-label="All pages" tabindex="-1">${[['Start', NAV[0][1].filter(k => !DOCK.includes(k))], ...NAV.slice(1)].filter(x => x[1].length).map(([g, ks]) => `<div class="ng-t">${g}</div><div class="sheet-g">${ks.map(k => `<a href="#${k}" class="${k === S.tab ? 'active' : ''}">${navIcon(k)}<span>${TAB_LABELS[k]}</span></a>`).join('')}</div>`).join('')}<div class="ng-t">Settings</div><div class="sheet-s">${act.map(([k, l]) => `<button class="btn" data-act="${k}">${esc(l)}</button>`).join('')}</div></div></div>`;
     $('#more-scrim').addEventListener('click', e => {
       const b = e.target.closest('[data-act]'); if (e.target.id === 'more-scrim' || e.target.closest('a')) { closeModal(); return; } if (!b) return;
       if (b.dataset.act === 'bench') { closeModal(); openPalette('compare with'); return; } if (b.dataset.act === 'lock') { window.lockPhone(); return; } if (b.dataset.act === 'theme') cycleTheme(); else $('#auto-btn').click(); closeModal();

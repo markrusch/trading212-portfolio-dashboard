@@ -225,3 +225,32 @@ def test_demo_has_its_own_accounts(api, monkeypatch):
     monkeypatch.setattr(config, "_demo", True)
     v = bank.view(SET, TODAY)
     assert v["linked"] and "Joint account" in [a["label"] for a in v["accounts"]] and "Landlord" not in json.dumps(v)
+
+
+def test_history_works_back_from_todays_balance(api):
+    """Every day is today's balance minus what was booked after it, at your share; its last day is the total shown."""
+    v = both(api)
+    h = v["history"]
+    assert h["values"][-1] == v["total"] == 1500 and not h["level"]
+    day = lambda d: h["values"][(date.fromisoformat(d) - date.fromisoformat(h["from"])).days]
+    # Rabobank: 1000 now, after -50 on the 28th and -500 on the 27th; joint: 1000 now, after -80 on the 30th and +700 on the 27th
+    assert day("2026-11-27") == (1000 + 50) + (1000 + 80) / 2
+    assert day("2026-11-26") == (1000 + 50 + 500) + (1000 + 80 - 700) / 2
+
+
+def test_history_of_an_account_without_payments_is_level_until_first_read(api):
+    v = both(api, payments="n")
+    assert v["history"]["level"] == ["Joint"] and v["history"]["values"][-1] == 1500
+    data = bank._read("bank_data.json")
+    data["HJ:EUR"]["seen"] = {"2026-12-01": 400, "2026-12-10": 1000}
+    h = bank._history(bank.links(), data, TODAY)
+    day = lambda d: h["values"][(date.fromisoformat(d) - date.fromisoformat(h["from"])).days]
+    assert day("2026-12-09") == 1000 + 200 and day("2026-12-10") == 1000 + 500
+
+
+def test_scripts_of_the_agent_and_the_maths_never_touch_bank_data():
+    import re
+    web = Path(bank.__file__).parent / "web"
+    for name in ("agent.js", "quant.js"):
+        text = (web / name).read_text(encoding="utf-8")
+        assert not re.search(r"\bBK\b|\bwealth\(|\bflows\(|/api/bank", text), name

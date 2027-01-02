@@ -31,6 +31,7 @@ log = logging.getLogger("dashboard.bank")
 API = "https://api.enablebanking.com"
 EVERY = 6 * 3600          # banks allow about four background reads a day
 FIRST_DAYS, OVERLAP_DAYS = 365, 14
+SEEN_DAYS = 1100
 BALANCES = ("ITBD", "CLBD", "XPCD", "ITAV", "CLAV")   # booked first: "available" can include an overdraft limit
 HOME = {"revolut": "LT"}   # banks that are listed under the country of their licence, not under the Netherlands
 OWN_NAMES = ("trading 212", "trading212", "saxo bank")
@@ -319,7 +320,9 @@ def refresh(force: bool = False, today: date | None = None) -> None:
                     bal = _balance(api.call("GET", f"/accounts/{quote(a['uid'], safe='')}/balances").get("balances") or [])
                     if bal is None:
                         raise BankError("The bank gave no balance")
-                    d.update({"balance": bal[0], "currency": bal[1], "rate": _rate(bal[1]) or d.get("rate"), "as_of": now})
+                    seen = {**(d.get("seen") or {}), today.isoformat(): bal[0]}     # one balance a day, for accounts without payments
+                    d.update({"balance": bal[0], "currency": bal[1], "rate": _rate(bal[1]) or d.get("rate"), "as_of": now,
+                              "seen": dict(sorted(seen.items())[-SEEN_DAYS:])})
                     if a["payments"]:
                         last = d.get("read_to")
                         since = date.fromisoformat(last) - timedelta(days=OVERLAP_DAYS) if last else today - timedelta(days=FIRST_DAYS)
@@ -352,6 +355,39 @@ def refresh(force: bool = False, today: date | None = None) -> None:
 
 
 # ---------------------------------------------------------------- what the page shows
+def _history(rows: list[dict], data: dict, today: date) -> dict | None:
+    """The total at your share for every day, worked back from today's balances through the payments. An account whose payments
+    are not read has no past to work out: it follows the balances read so far and is level before the first one ("level")."""
+    use = [(a, data.get(a["hash"]) or {}) for r in rows for a in r["accounts"]]
+    use = [(a, d) for a, d in use if d.get("balance") is not None and d.get("rate")]
+    known = [d["read_from"] for _, d in use if d.get("read_from")] or [min(d["seen"]) for _, d in use if d.get("seen")]
+    if not known:
+        return None
+    start = date.fromisoformat(max(known))
+    days = [(start + timedelta(days=i)).isoformat() for i in range(max((today - start).days, 0) + 1)]
+    total, level = [0.0] * len(days), []
+    for a, d in use:
+        value = d["rate"] * a["share"]
+        if d.get("read_from"):
+            moves: dict[str, float] = {}
+            for p in d.get("payments") or []:
+                moves[p["date"]] = moves.get(p["date"], 0.0) + p["amount"]
+            left = d["balance"] - sum(v for k, v in moves.items() if k > days[-1])
+            for i in range(len(days) - 1, -1, -1):
+                total[i] += left * value
+                left -= moves.get(days[i], 0.0)
+        else:
+            seen = d.get("seen") or {}
+            first = min(seen, default=days[-1])
+            now = seen.get(first, d["balance"])
+            for i, k in enumerate(days):
+                now = seen.get(k, now)
+                total[i] += now * value
+            if first > days[0]:
+                level.append(a["label"])
+    return {"from": days[0], "values": [round(v, 2) for v in total], "level": level}
+
+
 def view(settings, today: date | None = None) -> dict:
     """Balances at your share, and money in and out per month. Nothing here identifies an account beyond four digits."""
     from .spending import bucket_for
@@ -384,7 +420,7 @@ def view(settings, today: date | None = None) -> dict:
                 if kind == "in" and a["joint"]:
                     kind = "own"     # money into a shared pot is someone topping it up, not income
                 bucket = bucket_for(name, "", settings.spending_overrides) if kind == "out" else None
-                payments.append({"date": p["date"], "name": name, "account": a["label"], "value": value, "kind": kind, "bucket": bucket})
+                payments.append({"date": p["date"], "name": name, "account": a["label"], "n": len(accounts) - 1, "value": value, "kind": kind, "bucket": bucket})
                 if kind != "own" and p["date"][:7] >= first:
                     m = months.setdefault(p["date"][:7], {"month": p["date"][:7], "in": 0.0, "out": 0.0, "buckets": {}})
                     m[kind] += abs(value)
@@ -396,7 +432,7 @@ def view(settings, today: date | None = None) -> dict:
     payments.sort(key=lambda p: p["date"], reverse=True)
     known = [a["value"] for a in accounts if a["value"] is not None]
     return {"linked": True, "accounts": accounts, "total": sum(known), "complete": len(known) == len(accounts),
-            "months": [months[k] for k in sorted(months)], "payments": payments[:300]}
+            "months": [months[k] for k in sorted(months)], "payments": payments[:500], "history": _history(rows, data, today)}
 
 
 def _demo_bank(today: date) -> tuple[list[dict], dict]:

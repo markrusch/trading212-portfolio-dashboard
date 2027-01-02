@@ -39,12 +39,14 @@
   function renderOverview(el) {
     const a = D.account; const t = T(); const hist = D.account_history; const inc = a.income_12m || {};
     const cell = (l, v, s, c = '') => `<div class="hk"><span>${l}</span><b class="${c}">${v}</b><small>${s}</small></div>`;
+    const w = wealth(); const canNet = w.linked && !!BK.history && !!hist; if (S.heroMode === 'net' && !canNet) S.heroMode = 'value';
     const strip = [
+      ...(w.linked ? [cell('Bank accounts', F.money(w.bank), `${plural(w.banks.length, 'account')}, ${ofAll(w.bank, w)} of total`), cell('Investments', F.money(w.inv), `${plural(w.brokers.length, 'account')}, ${ofAll(w.inv, w)} of total`), cell('All cash', F.money(w.cash), `${F.money(w.bcash)} of it at your brokers`)] : []),
       cell('Latest session', F.money(a.day_pl, 0, true), F.pct(a.day_ret, 2, true) + ' on holdings', toneM(a.day_pl)),
       cell('Total return', ok(a.twr) ? F.pct(a.twr, 1, true) : F.money(a.total_value - (a.net_deposits || 0), 0, true), ok(a.xirr) ? `${F.pct(a.xirr, 1)} a year on your money` : 'Value minus money in', tone(a.twr ?? 1)),
       cell('Unrealised', F.money(a.unrealized_pl, 0, true), `${F.pct(a.cost ? a.unrealized_pl / a.cost : NaN, 1, true)} on cost, realised ${F.money(a.realized_pl, 0, true)}`, toneM(a.unrealized_pl)),
-      cell('Cash', F.money(a.cash), `${F.pct(a.cash / a.total_value, 0)} of the account`),
-      cell('Income, 12 months', F.money((inc.interest || 0) + (inc.dividends || 0)), `Interest ${F.money(inc.interest)}, dividends ${F.money(inc.dividends)}`),
+      ...(w.linked ? [] : [cell('Cash', F.money(a.cash), `${F.pct(a.cash / a.total_value, 0)} of the account`),
+      cell('Income, 12 months', F.money((inc.interest || 0) + (inc.dividends || 0)), `Interest ${F.money(inc.interest)}, dividends ${F.money(inc.dividends)}`)]),
     ].join('');
     const sl = slice('holdings', '1Y'); const m1 = metrics(sl.r, sl.b, 0.95, 1); const rm = riskModel('3Y');
     const risk = m1 ? [
@@ -64,20 +66,20 @@
         <div class="hero-top">
           <div class="hero-read">
             <div class="hero-lbl" id="hero-lbl">Account value</div>
-            <div class="hero-num" id="hero-num">${F.money(a.total_value)}</div>
+            <div class="hero-num" id="hero-num">${F.money(S.heroMode === 'net' ? w.net : a.total_value)}</div>
             <div class="hero-meta"><span class="chip" id="hero-c1"></span><span class="chip" id="hero-c2"></span><span class="hero-date" id="hero-date"></span></div>
           </div>
           <div class="hero-side">
-            <div class="hero-ctl">${hist ? seg('heroMode', [['value', 'Value'], ['gain', 'Gain'], ...(canRet ? [['return', 'Return']] : [])], S.heroMode) : ''}${seg('ovRange', [['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['YTD', 'YTD'], ['1Y', '1Y'], ['MAX', 'All']], S.ovRange)}</div>
+            <div class="hero-ctl">${hist ? seg('heroMode', [...(canNet ? [['net', 'All money']] : []), ['value', canNet ? 'Investments' : 'Value'], ['gain', 'Gain'], ...(canRet ? [['return', 'Return']] : [])], S.heroMode) : ''}${seg('ovRange', [['1M', '1M'], ['3M', '3M'], ['6M', '6M'], ['YTD', 'YTD'], ['1Y', '1Y'], ['MAX', 'All']], S.ovRange)}</div>
             <div class="hero-legend" id="hero-legend"></div>
           </div>
         </div>
         <div class="hero-chart" id="hero-wrap" tabindex="0" role="slider" aria-label="Account history. Arrow keys move through time" aria-valuemin="0" aria-valuenow="0"></div>
-        <div class="hero-kpis">${strip}</div>
+        <div class="hero-kpis ${w.linked ? 'six' : ''}">${strip}</div>
       </section>
       <div class="grid g-do">
-        ${nextCard()}
-        ${card('Worth knowing', `<ul class="insights">${insights().map(i => `<li><span class="badge ${i[0]}">${{ info: 'i', warn: '!', good: '✓', crit: '!' }[i[0]]}</span><span>${i[1]}</span></li>`).join('')}</ul>`)}
+        ${w.linked ? `<div class="stack">${accountsCard(false)}${flowCard(6)}</div><div class="stack">` : ''}${nextCard()}
+        ${card('Worth knowing', `<ul class="insights">${insights().map(i => `<li><span class="badge ${i[0]}">${{ info: 'i', warn: '!', good: '✓', crit: '!' }[i[0]]}</span><span>${i[1]}</span></li>`).join('')}</ul>`)}${w.linked ? '</div>' : ''}
       </div>
       <div class="gap"></div>
       <div class="grid g-main">
@@ -85,12 +87,12 @@
         ${card('<span id="mv-title">Biggest moves</span>', '<div class="movers" id="ov-movers"></div>')}
       </div>
       <div class="gap"></div>
-      <div class="grid ${brokerList().length > 1 ? 'g-main' : ''}">
-        ${card(pnl ? 'Profit and loss' : 'What the account is made of', `<div class="legend">${pnl
+      <div class="grid ${!w.linked && brokerList().length > 1 ? 'g-main' : ''}">
+        ${card(pnl ? 'Profit and loss' : 'What your investment accounts are made of', `<div class="legend">${pnl
           ? lg(t.ink, 'Total gain', 1) + lg(t.s[1], 'Trading P/L', 1) + lg(t.s[2], 'Interest & dividends', 1) + lg(t.mut, 'Other (fees, FX)', 1)
           : lg(t.s[0], 'Holdings') + lg(t.s[2], 'Cash') + lg(t.ink2, 'Money in', 1) + lg(t.s[1], 'Trading P/L', 1)}<span><span style="color:${t.s[6]}">▲▼</span> CFD account in / out</span></div>${chart('ov-value', 300)}`,
           hist ? seg('ovView', [['value', 'Value'], ['pnl', 'Profit & loss']], S.ovView) : 'Daily snapshots')}
-        ${brokerList().length > 1 ? brokersCompact() : ''}
+        ${!w.linked && brokerList().length > 1 ? brokersCompact() : ''}
       </div>
       <h2 class="sec">Risk at a glance <span class="card-s">current holdings, last 12 months</span></h2>
       <div class="kpis">${risk}</div>
@@ -102,12 +104,12 @@
 
     heroChart(); drawMap(); valueChart(hist, t);
     bindSegs(el, {
-      heroMode: v => { S.heroMode = v; store.set('heroMode', v); heroChart(); },
+      heroMode: v => { S.heroMode = v; store.set('heroView', v); heroChart(); },
       ovRange: v => { S.ovRange = v; store.set('ovRange', v); heroChart(); valueChart(hist, t); },
       mapBy: v => { S.mapBy = v; store.set('mapBy', v); drawMap(); },
       ovView: v => { S.ovView = v; store.set('ovView', v); render(); },
     });
-    $$('[data-broker]', el).forEach(r => r.addEventListener('click', () => { S.hBroker = r.dataset.broker; S.hSearch = ''; location.hash = 'holdings'; }));
+    bindAccounts(el);
     // one listener per list: open a holding, and light up its tile while you point at it
     const hit = e => e.target.closest('[data-sym]');
     el.onclick = e => { const x = hit(e); if (x) openHolding(x.dataset.sym); };
@@ -161,7 +163,15 @@
     if (!hist) { const s = D.snapshots; return { mode: 'value', dates: s.map(x => x.date), y: s.map(x => x.total_value), ref: s.map(x => x.net_deposits), end: a.total_value }; }
     const st = rangeStart(hist.dates[hist.dates.length - 1], S.ovRange); const i0 = Math.max(0, hist.dates.findIndex(d => d > st));
     const dates = hist.dates.slice(i0), val = hist.value.slice(i0), dep = hist.net_deposits.slice(i0);
-    return mode === 'gain' ? { mode, dates, y: val.map((v, i) => v - dep[i]), dep, ref: null, end: null } : { mode: 'value', dates, y: val, ref: dep, end: a.total_value };
+    if (mode === 'net' && BK && BK.history) { // the banks' days next to the brokers' trading days
+      const b = BK.history; const t0 = Date.parse(b.from + 'T00:00:00Z'); const k0 = Math.max(0, dates.findIndex(d => d >= b.from)); const past = dates.length && dates[dates.length - 1] >= b.from;
+      const ds = past ? dates.slice(k0) : dates.slice(-1), v = past ? val.slice(k0) : val.slice(-1), p = past ? dep.slice(k0) : dep.slice(-1); const n1 = ds.length - 1;
+      const bankAt = d => b.values[Math.max(0, Math.min(b.values.length - 1, Math.round((Date.parse(d + 'T00:00:00Z') - t0) / 864e5)))];
+      const out = (D.brokers || []).filter(x => x.in_history === false && ok(x.value)); const flat = sum(out.map(x => x.value)); // a broker without a usable past is drawn level
+      const gain = v.map((x, i) => x - p[i]); const y = v.map((x, i) => x + flat + bankAt(ds[i])); y[n1] = wealth().net; gain[n1] = gainNow();
+      return { mode, dates: ds, y, ref: v.map(x => x + flat), gain, end: wealth().net, late: k0 > 0, level: [...b.level, ...out.map(x => x.name)] };
+    }
+    return mode === 'gain' ? { mode, dates, y: val.map((v, i) => (i === val.length - 1 ? gainNow() : v - dep[i])), dep, ref: null, end: null } : { mode: 'value', dates, y: val, ref: dep, end: a.total_value };
   }
   const RANGE_TXT = { '1M': 'in the last month', '3M': 'in the last 3 months', '6M': 'in the last 6 months', YTD: 'this year', '1Y': 'in the last 12 months', MAX: 'since the start' };
   function countTo(el, to, fmt) { // the headline counts to its new value after a refresh
@@ -175,27 +185,31 @@
     const h = heroData(); const n = h.dates.length; if (!n) return;
     const isPct = h.mode === 'return'; const fmt = v => (isPct ? F.pct(v, 1, true) : F.money(v, 0, h.mode === 'gain'));
     const num = $('#hero-num'), c1 = $('#hero-c1'), c2 = $('#hero-c2'), dt = $('#hero-date');
-    $('#hero-lbl').textContent = { value: 'Account value', gain: 'Gain on the money you put in', return: 'Time-weighted return' }[h.mode];
-    $('#hero-legend').innerHTML = { value: '<span class="k1">Value</span><span class="k2">Money you put in</span>', gain: '<span class="k1">Value minus money in</span>', return: `<span class="k1">Your account</span><span class="k2">${esc(benchName())}</span>` }[h.mode];
+    $('#hero-lbl').textContent = { net: 'All your money', value: BK && BK.linked ? 'Your investment accounts' : 'Account value', gain: 'Gain on the money you put in', return: 'Time-weighted return' }[h.mode];
+    $('#hero-legend').innerHTML = { net: '<span class="k1">All accounts</span><span class="k2">Of which investments</span>', value: '<span class="k1">Value</span><span class="k2">Money you put in</span>', gain: '<span class="k1">Value minus money in</span>', return: `<span class="k1">Your account</span><span class="k2">${esc(benchName())}</span>` }[h.mode];
     const chip = (el, v, txt, eps) => { el.className = 'chip ' + (Math.abs(v) < eps ? '' : tone(v)); el.textContent = txt; el.hidden = !txt; };
-    const gainAt = i => (h.mode === 'gain' ? h.y[i] : h.ref ? h.y[i] - h.ref[i] : 0);
+    const saved = x => (x < -0.5 ? `${F.money(-x)} taken from savings` : `${F.money(x, 0, true)} saved`);
+    const gainAt = i => (h.mode === 'net' ? h.gain[i] : h.mode === 'gain' ? h.y[i] : h.ref ? h.y[i] - h.ref[i] : 0);
     const read = (i, live) => { // what the panel says for one day
       num._run = 0; const last = i === n - 1; const v = last && !live && ok(h.end) ? h.end : h.y[i];
-      if (last && !live && h.mode === 'value') countTo(num, v, fmt); else num.textContent = fmt(v);
+      if (last && !live && (h.mode === 'value' || h.mode === 'net')) countTo(num, v, fmt); else num.textContent = fmt(v);
       if (isPct) { const d = h.y[i] - h.ref[i]; chip(c1, d, `${F.num(d * 100, 1, true)} points vs ${benchName()}`, 5e-4); chip(c2, 0, '', 1); }
-      else {
-        const g = gainAt(i), d = g - gainAt(0);
+      else if (h.mode === 'net') {
+        const d = h.y[i] - h.y[0], g = h.gain[i] - h.gain[0]; const since = last && !live && !h.late ? RANGE_TXT[S.ovRange] || '' : 'since ' + F.date(h.dates[0]);
+        chip(c1, d, i === 0 ? 'Start of this period' : `${F.money(d, 0, true)} ${since}`, 0.5); chip(c2, 0, i === 0 ? '' : `${F.money(g, 0, true)} from investing, ${saved(d - g)}`, 1);
+      } else {
+        const g = last && !live && ok(h.end) ? gainNow() : gainAt(i), d = g - gainAt(0);
         if (h.mode === 'value') chip(c1, g, `${F.money(g, 0, true)} vs money in`, 0.5); else chip(c1, g, `${F.pct(h.dep[i] ? g / h.dep[i] : NaN, 1, true)} of money in`, 0.5);
         chip(c2, d, i === 0 ? 'Start of this period' : `${F.money(d, 0, true)} gained ${last && !live ? RANGE_TXT[S.ovRange] || '' : 'since ' + F.date(h.dates[0])}`, 0.5);
       }
-      dt.textContent = last && !live ? `Prices to ${F.date(D.meta.price_date)}` : F.date(h.dates[i]);
+      dt.textContent = last && !live ? `Prices to ${F.date(D.meta.price_date)}${h.level && h.level.length ? `. The past of ${h.level.join(' and ')} is not known and drawn level` : ''}` : F.date(h.dates[i]);
       wrap.setAttribute('aria-valuenow', i); wrap.setAttribute('aria-valuetext', `${F.date(h.dates[i])}: ${num.textContent}`);
     };
     const measure = (i, j) => { // what changed between two days
       if (i > j) [i, j] = [j, i]; num._run = 0;
       const days = Math.round((Date.parse(h.dates[j]) - Date.parse(h.dates[i])) / 864e5);
       if (isPct) { const r = (1 + h.y[j]) / (1 + h.y[i]) - 1, b = (1 + h.ref[j]) / (1 + h.ref[i]) - 1; num.textContent = F.pct(r, 1, true); chip(c1, r - b, `${F.num((r - b) * 100, 1, true)} points vs ${benchName()}`, 5e-4); chip(c2, 0, '', 1); }
-      else { const g = gainAt(j) - gainAt(i); num.textContent = F.money(h.y[j] - h.y[i], 0, true); chip(c1, g, `${F.money(g, 0, true)} gained`, 0.5); if (h.mode === 'value') chip(c2, 0, `${F.money(h.ref[j] - h.ref[i], 0, true)} put in`, 1); else chip(c2, 0, '', 1); }
+      else { const g = gainAt(j) - gainAt(i); num.textContent = F.money(h.y[j] - h.y[i], 0, true); chip(c1, g, `${F.money(g, 0, true)} ${h.mode === 'net' ? 'from investing' : 'gained'}`, 0.5); if (h.mode === 'net') chip(c2, 0, saved(h.y[j] - h.y[i] - g), 1); else if (h.mode === 'value') chip(c2, 0, `${F.money(h.ref[j] - h.ref[i], 0, true)} put in`, 1); else chip(c2, 0, '', 1); }
       dt.textContent = `${F.date(h.dates[i])} to ${F.date(h.dates[j])}, ${days} days`;
     };
 
@@ -203,14 +217,14 @@
     const draw = animate => {
       const w = wrap.clientWidth, H = wrap.clientHeight; if (!w || !H) return;
       const all = h.ref ? [...h.y, ...h.ref] : h.y; let lo = Math.min(...all.filter(ok)), hi = Math.max(...all.filter(ok));
-      if (h.mode !== 'value') { lo = Math.min(lo, 0); hi = Math.max(hi, 0); } const pad = (hi - lo) * 0.09 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad;
+      const level = h.mode === 'value' || h.mode === 'net'; if (!level) { lo = Math.min(lo, 0); hi = Math.max(hi, 0); } const pad = (hi - lo) * 0.09 || Math.abs(hi) * 0.05 || 1; lo -= pad; hi += pad;
       const top = 10, bot = H - 26, right = w - 14; const X = i => (ms[i] - ms[0]) / (ms[n - 1] - ms[0] || 1) * right, Y = v => bot - (v - lo) / (hi - lo) * (bot - top);
       const px = { a: h.y.map((v, i) => [X(i), Y(v)]), b: h.ref ? h.ref.map((v, i) => [X(i), Y(v)]) : null };
-      const line = p => 'M' + p.map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L'); const base = h.mode === 'value' ? bot : Y(0);
+      const line = p => 'M' + p.map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L'); const base = level ? bot : Y(0);
       const area = p => `${line(p)}L${p[p.length - 1][0].toFixed(1)} ${base.toFixed(1)}L${p[0][0].toFixed(1)} ${base.toFixed(1)}Z`;
       // gridlines at round numbers, month labels as many as fit
       const raw = (hi - lo) / 4, mag = 10 ** Math.floor(Math.log10(raw)), step = [1, 2, 2.5, 5, 10].map(k => k * mag).find(k => k >= raw); let grid = '';
-      for (let v = Math.ceil(lo / step) * step; v < hi; v += step) { const y = Y(v); if (y > top + 6 && y < bot - 6) grid += `<line x1="0" x2="${w}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" class="${Math.abs(v) < step / 1e6 && h.mode !== 'value' ? 'zero' : ''}"/><text x="14" y="${(y - 5).toFixed(1)}" class="yl">${isPct ? F.pct(v, step < 0.01 ? 1 : 0) : F.money(v)}</text>`; }
+      for (let v = Math.ceil(lo / step) * step; v < hi; v += step) { const y = Y(v); if (y > top + 6 && y < bot - 6) grid += `<line x1="0" x2="${w}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" class="${Math.abs(v) < step / 1e6 && !level ? 'zero' : ''}"/><text x="14" y="${(y - 5).toFixed(1)}" class="yl">${isPct ? F.pct(v, step < 0.01 ? 1 : 0) : F.money(v)}</text>`; }
       const span = (ms[n - 1] - ms[0]) / 864e5; let xl = ''; let lastX = -99;
       h.dates.forEach((d, i) => { const first = span < 70 ? new Date(ms[i]).getUTCDay() === 1 : i > 0 && d.slice(0, 7) !== h.dates[i - 1].slice(0, 7); const x = X(i); if (!first || x - lastX < 84 || x < 40 || x > w - 50) return; lastX = x; xl += `<text x="${x.toFixed(1)}" y="${H - 8}" text-anchor="middle">${span < 70 ? F.date(d).slice(0, -5) : F.month(d.slice(0, 7))}</text>`; });
       wrap.innerHTML = `<svg class="hero-svg ${animate === 'intro' ? 'intro' : ''}" width="${w}" height="${H}" viewBox="0 0 ${w} ${H}" aria-hidden="true"><defs><linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--signal)" stop-opacity=".3"/><stop offset="1" stop-color="var(--signal)" stop-opacity="0"/></linearGradient></defs>
@@ -314,4 +328,123 @@
       for (const [k, v] of QC) if (WARM_KEYS.test(k) && !sent.has(k)) { sent.add(k); try { self.postMessage({ k, v }); } catch (err) { /* not transferable */ } }
       self.postMessage({ done: m.key });
     };
+  }
+
+  // ================================================================== ALL YOUR MONEY: banks and brokers together
+  // Everything here reads BK, which stays in this page: it is never put in D, because the research agent, the daily email and the saved file are built from that.
+
+  // one picture of everything you own, used by every page
+  function wealth() {
+    const a = D.account; const linked = !!(BK && BK.linked); const banks = linked ? BK.accounts : []; const brokers = brokerList().filter(b => b.status !== 'setup');
+    const bank = linked ? BK.total : 0; const inv = a.total_value, bcash = a.cash, hold = a.invested, other = inv - bcash - hold; // other: on its way, such as card payments and orders not booked yet
+    const gaps = [...banks.filter(x => !ok(x.value)).map(x => x.label), ...brokers.filter(x => !ok(x.value)).map(x => x.name)];
+    return { linked, banks, brokers, bank, inv, bcash, hold, other: Math.abs(other) < 1 ? 0 : other, cash: bank + bcash, net: bank + inv, gaps };
+  }
+  const ofAll = (x, w) => F.pct(w.net > 0 ? x / w.net : NaN, x / w.net < 0.095 ? 1 : 0);
+
+  const gainNow = () => { const a = D.account, h = D.account_history; return a.total_value - (ok(a.net_deposits) ? a.net_deposits : h.net_deposits[h.net_deposits.length - 1]); };
+
+  // money in and out per month over every account. Payments between your own accounts and to your Trading 212 card are left out
+  // of the bank figures already, so the card's spending can be added without counting anything twice
+  function flows() {
+    if (!BK || !BK.linked) return null; const sv = D.savings; const cur = iso(new Date()).slice(0, 7);
+    const months = BK.months.map(m => { const i = sv ? sv.months.indexOf(m.month) : -1; const at = k => (i >= 0 && sv[k] ? sv[k][i] || 0 : 0);
+      const card = Math.max(0, at('spending') - at('refunds') - at('cashback')); return { month: m.month, in: m.in, bank: m.out, card, out: m.out + card, full: m.full, cur: m.month === cur, buckets: m.buckets, i }; });
+    const full = months.filter(m => m.full).slice(-12); const avg = k => (full.length ? sum(full.map(m => m[k])) / full.length : NaN);
+    return { months, full, in: avg('in'), out: avg('out'), bank: avg('bank'), card: avg('card') };
+  }
+
+  // ---------------------------------------------------------------- the bar and its parts
+  const PARTS = w => [['hold', 'Invested', w.hold, '--s1'], ['bcash', 'Cash at brokers', w.bcash, '--s4'], ...(w.other ? [['other', 'Not booked yet', w.other, '--s6']] : []), ...(w.linked ? [['bank', 'Bank accounts', w.bank, '--s3']] : [])];
+  const moneyBar = (w, lit = null) => `<span class="mbar" aria-hidden="true">${PARTS(w).filter(p => p[2] > 0).map(p => `<i class="${lit && !lit.includes(p[0]) ? 'dim' : ''}" style="flex:${(p[2] / w.net).toFixed(4)};background:var(${p[3]})"></i>`).join('')}</span>`;
+  const moneyKey = w => `<div class="mkey">${PARTS(w).map(p => `<span><i style="background:var(${p[3]})"></i>${p[1]} <b class="num">${F.money(p[2])}</b> <small>${ofAll(p[2], w)}</small></span>`).join('')}</div>`;
+
+  // ---------------------------------------------------------------- every account with its balance
+  function accountsCard(full) {
+    const w = wealth(); const sym = a => (a.currency !== CCY && ok(a.balance) ? `, ${new Intl.NumberFormat('en-IE', { style: 'currency', currency: a.currency, maximumFractionDigits: 0 }).format(a.balance)}` : '');
+    const stat = a => (a.ended ? '<span class="badge-s warn">Approve again</span>' : a.error ? `<span class="badge-s warn">${full ? esc(a.error) : 'Not updated'}</span>` : a.days_left < 14 ? `<span class="badge-s warn">${plural(a.days_left, 'day')} of access left</span>` : a.as_of ? F.ago(a.as_of) : 'Not read yet');
+    const row = (attr, name, sub, value, right) => `<button class="acct" ${attr}><span><b>${name}</b><small>${sub}</small></span><span class="acct-v"><b class="num">${ok(value) ? F.money(value) : '–'}</b><small>${right}</small></span></button>`;
+    const head = (name, value, color) => `<div class="acct-g"><span><i style="background:var(${color})"></i>${name}</span><span><b class="num">${F.money(value)}</b> <small>${ofAll(value, w)}</small></span></div>`;
+    const late = { saved: x => `<span class="badge-s warn">Positions of ${F.date(x.as_of)}</span>`, missing: () => '<span class="badge-s warn">Sign-in needed</span>' };
+    const many = b => plural(D.holdings.filter(h => atBroker(h, b.name)).length, 'position');
+    return card(w.linked ? 'All your accounts' : 'Your investments', `${moneyBar(w)}${moneyKey(w)}
+      ${w.linked ? head(plural(w.banks.length, 'bank account'), w.bank, '--s3') + w.banks.map((a, i) => row(`data-bank="${i}"`, esc(a.label), `${esc(a.bank)}${a.last4 ? ' ··' + esc(a.last4) : ''}${sym(a)}${a.joint && ok(a.full) ? `, joint: ${F.pct(a.share, 0)} of ${F.money(a.full)}` : ''}`, a.value, stat(a))).join('') : ''}
+      ${head(plural(w.brokers.length, 'investment account'), w.inv, '--s1') + w.brokers.map(b => row(`data-broker="${esc(b.name)}"`, esc(b.name), ok(b.value) ? `${many(b)}, ${F.money(b.cash)} cash` : 'Not connected', b.value, late[b.status] ? late[b.status](b) : D.meta.generated ? F.ago(D.meta.generated) : '')).join('')}
+      ${w.gaps.length ? `<p class="note">Without ${w.gaps.map(esc).join(' and ')}, which could not be read.</p>` : ''}${!full && D.meta.new_money ? `<p class="note">New savings go to <b>${esc(D.meta.new_money)}</b>.</p>` : ''}`, '', 'accts');
+  }
+  function bindAccounts(el) {
+    $$('[data-broker]', el).forEach(r => r.addEventListener('click', () => { S.hBroker = r.dataset.broker; S.hSearch = ''; location.hash = 'holdings'; }));
+    $$('[data-bank]', el).forEach(r => r.addEventListener('click', () => { S.bAcc = +r.dataset.bank; S.bLimit = 40; if (S.tab === 'accounts') { render(); const p = $('#acc-pay'); if (p) p.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'start' }); } else location.hash = 'accounts'; }));
+  }
+
+  // ---------------------------------------------------------------- money in and out
+  function flowCard(n = 6) {
+    const f = flows(); if (!f || !f.months.length) return ''; const L = f.months.slice(-n); const top = Math.max(...L.flatMap(m => [m.in, m.out]), 1); const left = f.in - f.out;
+    const bar = (v, c, m) => `<i class="${m.full ? '' : 'part'}" style="height:${Math.max(v / top * 100, v > 0 ? 2 : 0).toFixed(1)}%;background:var(${c})"></i>`;
+    const words = m => `${F.monthLong(m.month)}${m.cur ? ', so far' : m.full ? '' : ', partly read'}: ${F.money(m.in)} in, ${F.money(m.out)} out`;
+    return card('Money in and out', `<p class="flow-sum">${f.full.length ? `On average <b>${F.money(f.in)}</b> comes in and <b>${F.money(f.out)}</b> goes out each month: <b class="${toneM(left)}">${F.money(Math.abs(left))} ${left < 0 ? 'short' : 'left'}</b>.` : 'No month has been read in full yet.'}</p>
+      <div class="flow" style="grid-template-columns:repeat(${L.length},minmax(0,1fr))">${L.map(m => `<div title="${esc(words(m))}"><div class="flow-b" role="img" aria-label="${esc(words(m))}">${bar(m.in, '--s3', m)}${bar(m.out, '--s2', m)}</div><small>${F.month(m.month)}</small></div>`).join('')}</div>
+      <div class="legend" style="margin:10px 0 0"><span><i style="background:var(--s3)"></i>In</span><span><i style="background:var(--s2)"></i>Out</span>${L.some(m => !m.full) ? '<span>Lighter: month not complete</span>' : ''}</div>`, 'Banks and Trading 212 card');
+  }
+
+  // ---------------------------------------------------------------- the line on top of every other page: the total, and what this page means for it
+  const RANGE_WORDS = { '1M': 'in the last month', '3M': 'in the last 3 months', '6M': 'in the last 6 months', YTD: 'this year', '1Y': 'in the last 12 months', '3Y': 'in the last 3 years', MAX: 'since the start' };
+  const COVERS = w => [`These figures are about your investments in shares and funds: <b>${F.money(w.hold)}</b>, or <b>${ofAll(w.hold, w)}</b> of all your money.`, ['hold']];
+  const ABOUT = {
+    holdings: w => [`<b>${ofAll(w.hold, w)}</b> is invested, in ${plural(D.holdings.length, 'position')}. The rest is cash: <b>${F.money(w.bcash)}</b> at your brokers${w.linked ? ` and <b>${F.money(w.bank)}</b> at your banks` : ''}.`, ['hold']],
+    performance: w => {
+      const h = D.account_history; const at = h && S.range in RANGE_WORDS ? Math.max(0, h.dates.findIndex(d => d > rangeStart(h.dates[h.dates.length - 1], S.range))) : -1;
+      const g = at < 0 ? NaN : gainNow() - (h.value[at] - h.net_deposits[at]);
+      return [`Your investment accounts hold <b>${ofAll(w.inv, w)}</b> of all your money.${ok(g) ? ` They ${g < 0 ? 'lost' : 'gained'} <b class="${toneM(g)}">${F.money(Math.abs(g))}</b> ${RANGE_WORDS[S.range]}.` : ''}`, ['hold', 'bcash']];
+    },
+    risk: w => { const sl = slice('holdings', '1Y'); const m = metrics(sl.r, sl.b); const loss = m ? 0.1 * m.beta * w.hold : NaN; return ok(loss) && loss > 0 ? [`If the ${esc(benchName())} falls 10%, you could lose about <b>${F.money(loss)}</b>. That is <b>${ofAll(loss, w)}</b> of all your money.`, ['hold']] : COVERS(w); },
+    countries: w => { const c = D.country.filter(x => x.country !== 'Other').sort((x, y) => y.weight - x.weight)[0]; return c ? [`Your largest country is ${esc(c.country)}: <b>${F.money(c.weight * w.hold)}</b>, or <b>${ofAll(c.weight * w.hold, w)}</b> of all your money.`, ['hold']] : COVERS(w); },
+    savings: w => { const f = flows(); return f && f.out > 0 ? [`All your cash, <b>${F.money(w.cash)}</b>, covers <b>${plural(Math.floor(w.cash / f.out), 'month')}</b> of spending at ${F.money(f.out)} a month (${F.money(f.bank)} from your banks, ${F.money(f.card)} with your Trading 212 card).`, ['bcash', 'bank']] : [`You hold <b>${F.money(w.cash)}</b> in cash, <b>${ofAll(w.cash, w)}</b> of all your money.`, ['bcash', 'bank']]; },
+    activity: w => { const h = D.account_history; const i = h ? Math.max(0, h.dates.findIndex(d => d > rangeStart(h.dates[h.dates.length - 1], '1Y'))) : -1; const put = i < 0 ? NaN : h.net_deposits[h.dates.length - 1] - h.net_deposits[i]; return ok(put) ? [`In the last 12 months you ${put < 0 ? 'took' : 'put'} <b>${F.money(Math.abs(put))}</b> ${put < 0 ? 'out of' : 'into'} your investment accounts, which now hold <b>${ofAll(w.inv, w)}</b> of all your money.`, ['hold', 'bcash']] : COVERS(w); },
+    trades: w => { const L = todo().items.filter(x => x.action !== 'cash' && x.amount); const buy = sum(L.filter(x => x.action === 'buy').map(x => x.amount)), sell = sum(L.filter(x => x.action === 'sell').map(x => x.amount)); const need = buy - sell; const have = `<b>${F.money(w.bcash)}</b> at your brokers${w.linked ? ` and <b>${F.money(w.bank)}</b> at your banks` : ''}`;
+      return [Math.abs(need) < 1 ? `Your cash: ${have}.` : need > 0 ? `This month’s orders need <b>${F.money(need)}</b>. Your cash: ${have}.` : `This month’s orders free up <b>${F.money(-need)}</b>. Your cash: ${have}.`, ['bcash', 'bank']]; },
+    factors: COVERS, quant: COVERS, ideas: COVERS,
+  };
+  function drawSum() {
+    const el = $('#sum'); const about = D && ABOUT[S.tab]; if (!el) return; const w = about ? wealth() : null; const show = !!w && (w.linked || w.brokers.length > 1);
+    el.hidden = !show; if (!show) { el.innerHTML = ''; return; }
+    let t; try { t = about(w); } catch (e) { console.error(e); t = COVERS(w); }
+    el.innerHTML = `<a class="sum-t" href="#accounts" title="See all accounts"><span>${w.linked ? 'All your money' : 'All investments'}</span><b class="num">${F.money(w.net)}</b></a><div class="sum-b">${moneyBar(w, t[1])}<p>${t[0]}</p></div>`;
+  }
+
+  // ---------------------------------------------------------------- accounts page
+  function renderAccounts(el) {
+    const b = BK; const w = wealth();
+    if (!w.linked) {
+      el.innerHTML = accountsCard(true) + '<div class="gap"></div>' + card('Bank accounts', `<p>${!LIVE ? 'Bank accounts are shown in the live dashboard only. They are never saved in this file.' : b ? 'No bank is linked yet. On your computer, run <code>python -m portfolio_dashboard bank setup</code>, then <code>bank link Rabobank</code>.' : 'Your bank accounts could not be read from the dashboard server.'}</p>`);
+      bindAccounts(el); return;
+    }
+    const f = flows(); const t = T(); const nf2 = f.full.length; const sv = D.savings;
+    // what the money goes to: bank payments and the Trading 212 card use the same groups
+    const B = {}; f.full.forEach(m => { Object.entries(m.buckets).forEach(([k, v]) => { B[k] = (B[k] || 0) + v; }); if (sv && m.i >= 0) Object.entries(sv.by_bucket || {}).forEach(([k, v]) => { if (v[m.i] > 0) B[k] = (B[k] || 0) + v[m.i]; }); });
+    const top = Object.entries(B).sort((x, y) => y[1] - x[1]).slice(0, 9); const most = top.length ? top[0][1] : 1;
+    const kinds = { in: 'Money in', out: '', own: 'Between own accounts' };
+    if (S.bAcc !== 'all' && !b.accounts[S.bAcc]) S.bAcc = 'all';
+    const q = S.bSearch.toLowerCase(); const P = b.payments.filter(p => (S.bAcc === 'all' || p.n === S.bAcc) && (S.bKind === 'all' || p.kind === S.bKind) && (!q || (p.name + ' ' + (p.bucket || '')).toLowerCase().includes(q)));
+    const list = P.slice(0, S.bLimit).map(p => `<div class="acc-row"><div><b>${esc(p.name)}</b><div class="tk">${F.date(p.date)}, ${esc(p.account)}${p.bucket || kinds[p.kind] ? ', ' + esc(p.bucket || kinds[p.kind]) : ''}</div></div><div class="acc-v ${p.kind === 'own' ? 'mut' : p.value > 0 ? 'pos' : ''}">${F.money(p.value, 2, true)}</div></div>`).join('');
+    const silent = b.accounts.filter(a => !a.payments).map(a => a.label);
+    el.innerHTML = `<div class="kpis">
+        ${kpi('All your money', F.money(w.net), w.gaps.length ? `Without ${w.gaps.map(esc).join(', ')}` : `${plural(w.banks.length + w.brokers.length, 'account')} together`)}
+        ${kpi('Bank accounts', F.money(w.bank), `${ofAll(w.bank, w)} of all your money`)}
+        ${kpi('Investment accounts', F.money(w.inv), `${F.money(w.hold)} invested, ${F.money(w.bcash)} cash`)}
+        ${kpi('All cash', F.money(w.cash), f.out > 0 ? `Covers ${plural(Math.floor(w.cash / f.out), 'month')} of spending` : `${ofAll(w.cash, w)} of all your money`)}
+        ${kpi('In per month', F.money(f.in), nf2 ? `Average of ${plural(nf2, 'full month')}` : 'No full month yet')}
+        ${kpi('Out per month', F.money(f.out), nf2 ? `Banks ${F.money(f.bank)}, Trading 212 card ${F.money(f.card)}` : 'Your share, without transfers to yourself')}
+      </div><div class="gap"></div>
+      <div class="grid g-do"><div class="stack">${accountsCard(true)}${flowCard(12)}</div>
+        ${card('Where the money goes', top.length ? `<div class="acc">${top.map(([k, v]) => `<div class="acc-b"><span>${esc(k)}</span><b>${F.money(v / nf2)}</b><i style="width:${(v / most * 100).toFixed(1)}%;background:${t.s[0]}"></i></div>`).join('')}</div>` : '<p class="mut">No full month of payments yet.</p>', 'Average per month, banks and Trading 212 card')}</div>
+      <div class="gap"></div><div id="acc-pay"></div>
+      ${card('Bank payments', `<div class="controls acc-ctl"><label class="select"><span>Account</span><select id="acc-sel" aria-label="Account"><option value="all">All</option>${b.accounts.map((a, i) => `<option value="${i}" ${S.bAcc === i ? 'selected' : ''}>${esc(a.label)}</option>`).join('')}</select></label>${seg('bKind', [['all', 'All'], ['in', 'In'], ['out', 'Out'], ['own', 'Own transfers']], S.bKind)}<input type="search" id="acc-q" placeholder="Search payments" aria-label="Search payments" value="${esc(S.bSearch)}"></div>
+        ${list ? `<div class="acc">${list}</div>` : `<p class="mut">${b.payments.length ? 'No payments match.' : 'No payments read yet.'}</p>`}${P.length > S.bLimit ? '<button class="btn" id="acc-more" style="margin-top:12px">Show more</button>' : ''}`, 'Your share of each payment')}
+      <p class="note">Banks are read at most every six hours.${silent.length ? ` Payments of ${silent.map(esc).join(' and ')} are not read, by your choice.` : ''} Payments with your Trading 212 card are listed on the Savings page. Bank data never goes to the research agent, the daily email or the saved dashboard file.</p>`;
+    bindAccounts(el);
+    bindSegs(el, { bKind: v => { S.bKind = v; S.bLimit = 40; render(); } });
+    $('#acc-sel', el).addEventListener('change', e => { S.bAcc = e.target.value === 'all' ? 'all' : +e.target.value; S.bLimit = 40; render(); });
+    $('#acc-q', el).addEventListener('input', e => { S.bSearch = e.target.value; S.bLimit = 40; render(); const i = $('#acc-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });
+    const more = $('#acc-more', el); if (more) more.addEventListener('click', () => { S.bLimit += 60; render(); });
   }

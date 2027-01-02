@@ -41,7 +41,7 @@ The dashboard opens at <http://127.0.0.1:8050>. The first build usually takes un
 | **Research pipeline** | Ideas move from idea to watch, ready and pilot. The dashboard reruns the evidence at each step and refuses ideas that fail, whatever the agent thinks. Every idea comes back for review. |
 | **Strategy lab** | Investment strategies that start from economic logic and must survive six hard tests on decades of data. Shows what failed, too. |
 | **Portfolio construction** | Rebalancing bands, an optimiser with an out-of-sample test, Monte Carlo projections and a trade planner. |
-| **Accounts** | Net worth over brokers and banks, your share of joint accounts, money in and out per month. Read-only, optional. |
+| **Accounts** | Every balance at brokers and banks with the total, your share of joint accounts, money in and out per month, payments. The total is also on top of every other page. Read-only, optional. |
 | **iPhone app** | The dashboard and the research agent on your Home Screen, over your own private network and locked with Face ID. Optional. |
 | **Savings and spending** | Monthly saving, card spending by category, and trips, if you use the Trading 212 card. |
 | **Daily email** | Optional summary with the full dashboard attached as a single HTML file. |
