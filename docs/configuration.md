@@ -69,7 +69,11 @@ python -m portfolio_dashboard bank link Rabobank    approve again (banks end acc
 python -m portfolio_dashboard bank unlink Rabobank  end access and delete its data
 ```
 
-Banks are read at most every six hours, because many allow only four background reads a day. Transfers between linked accounts and to your brokers count as neither income nor spending. Add other names of your own under `[bank] own_transfers`. Money put into a shared account is not counted as income.
+Banks are read at most every six hours, because many allow only four background reads a day. Transfers between linked accounts and to your brokers count as neither income nor spending. Add other names of your own under `[bank] own_transfers`. Money put into a shared account is not counted as income. A Tikkie or Splitser payment you receive lowers your spending; it is not income either.
+
+For what has no safe connection, add an amount by hand on the **Accounts** page: an open WieBetaaltWat balance, a pension, a tax refund or bill, a loan. You choose whether it counts towards your total.
+
+The **box 3 estimate** (Dutch tax on savings and investments) uses your balances at the start of the year and the percentages of the Belastingdienst for 2027. It is for one person without a tax partner and is not tax advice. It is a range, because cash at a broker may count as bank money or as an investment.
 
 Keys and bank data are kept in `%LOCALAPPDATA%\portfolio-dashboard` (macOS and Linux: `~/.local/share/portfolio-dashboard`), outside the project folder. They are not encrypted by the dashboard, so turn on BitLocker or FileVault.
 
@@ -149,5 +153,13 @@ On macOS or Linux, run `python -m portfolio_dashboard` from cron with the virtua
 Add `ANTHROPIC_API_KEY` to `.env`. Usage is billed to your Anthropic account. `max_cost_per_turn_usd` limits each question: the agent is told to finish at 80% of the limit and is stopped at 120%.
 
 The agent can read your portfolio and the web. It can change rebalancing targets and the trade plan when you agree, and you can undo each change. It cannot trade or edit code.
+
+Set `bank_data = true` under `[agent]` to let the agent see your money too:
+
+- In every conversation: balances, monthly totals per category and the amounts you added by hand.
+- Single payments only in a **My money** conversation. Anyone can put text in a payment, so that conversation has no web access, shows no links, cannot write to the agent's memory and cannot change your plan. It is stored with your bank data, outside the project folder.
+- Single payments of a joint account stay out. Ask the other holder before you set `joint_payments = true`.
+
+What the agent reads is sent to Anthropic.
 
 With `serve --demo` the agent works on the fictional account. Its conversations, memory, targets and trade plan are kept in `data/demo/`, separate from your own.

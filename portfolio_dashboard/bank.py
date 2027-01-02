@@ -4,7 +4,8 @@ You approve access on your bank's own page; no bank password passes through here
 starts and ends consents, and it holds no code to make a payment.
 
 Bank data stays out of the report on purpose. The report feeds the daily email, the saved dashboard file and the research
-agent, and bank payments are both more private and written by strangers (anyone can put text in a transfer to you).
+agent, and bank payments are both more private and written by strangers (anyone can put text in a transfer to you). The agent
+only gets what money_tools.py hands out, and only if you turned that on.
 """
 from __future__ import annotations
 
@@ -35,6 +36,7 @@ SEEN_DAYS = 1100
 BALANCES = ("ITBD", "CLBD", "XPCD", "ITAV", "CLAV")   # booked first: "available" can include an overdraft limit
 HOME = {"revolut": "LT"}   # banks that are listed under the country of their licence, not under the Netherlands
 OWN_NAMES = ("trading 212", "trading212", "saxo bank")
+SHARED, SHARED_BUCKET = re.compile(r"tikkie|splitser|wie ?betaalt ?wat", re.I), "Tikkies and shared costs"
 _lock = threading.Lock()
 
 
@@ -287,9 +289,19 @@ def _payment(t: dict) -> dict | None:
     day = str(t.get("booking_date") or t.get("transaction_date") or t.get("value_date") or "")[:10]
     if not re.fullmatch(r"\d{4}-\d\d-\d\d", day):
         return None
-    name = (t.get(side) or {}).get("name") or " ".join(str(x) for x in t.get("remittance_information") or [])
-    return {"date": day, "amount": -amount if out else amount, "name": re.sub(r"\s+", " ", name).strip()[:80],
-            "peer": _peer((t.get(side + "_account") or {}).get("iban"))}
+    text = " ".join(str(x) for x in t.get("remittance_information") or [])
+    name = (t.get(side) or {}).get("name") or text
+    row = {"date": day, "amount": -amount if out else amount, "name": re.sub(r"\s+", " ", name).strip()[:80],
+           "peer": _peer((t.get(side + "_account") or {}).get("iban"))}
+    if SHARED.search(name + " " + text):     # only here the description says who or what it was for
+        row["note"] = _tidy(text)
+    return row
+
+
+def _tidy(text: str) -> str:
+    """A description without account numbers and payment references."""
+    text = re.sub(r"\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?\b|\b\d{9,}\b", " ", text)
+    return re.sub(r"\s*,(?:\s*,)+", ",", re.sub(r"\s+", " ", text)).strip(" ,.-")[:120]
 
 
 def _rate(ccy: str) -> float | None:
@@ -388,7 +400,7 @@ def _history(rows: list[dict], data: dict, today: date) -> dict | None:
     return {"from": days[0], "values": [round(v, 2) for v in total], "level": level}
 
 
-def view(settings, today: date | None = None, demo: bool = False) -> dict:
+def view(settings, today: date | None = None, demo: bool = False, limit: int | None = 500) -> dict:
     """Balances at your share, and money in and out per month. Nothing here identifies an account beyond four digits."""
     from .spending import bucket_for
     today = today or date.today()
@@ -417,13 +429,16 @@ def view(settings, today: date | None = None, demo: bool = False) -> dict:
                 name = p["name"] or "No name given"
                 own = (p.get("peer") in mine) or any(n in name.casefold() for n in names)
                 value, kind = p["amount"] * rate * share, "own" if own else "out" if p["amount"] < 0 else "in"
-                if kind == "in" and a["joint"]:
+                shared = kind != "own" and bool(SHARED.search(name + " " + (p.get("note") or "")))
+                if kind == "in" and shared:
+                    kind = "back"    # others paying you back: less spending, not income
+                elif kind == "in" and a["joint"]:
                     kind = "own"     # money into a shared pot is someone topping it up, not income
-                bucket = bucket_for(name, "", settings.spending_overrides) if kind == "out" else None
-                payments.append({"date": p["date"], "name": name, "account": a["label"], "n": len(accounts) - 1, "value": value, "kind": kind, "bucket": bucket})
+                bucket = SHARED_BUCKET if shared else bucket_for(name, "", settings.spending_overrides) if kind == "out" else None
+                payments.append({"date": p["date"], "name": name, "account": a["label"], "n": len(accounts) - 1, "value": value, "kind": kind, "bucket": bucket, "note": p.get("note") or ""})
                 if kind != "own" and p["date"][:7] >= first:
                     m = months.setdefault(p["date"][:7], {"month": p["date"][:7], "in": 0.0, "out": 0.0, "buckets": {}})
-                    m[kind] += abs(value)
+                    m["in" if kind == "in" else "out"] += value if kind == "in" else -value
                     if bucket:
                         m["buckets"][bucket] = m["buckets"].get(bucket, 0.0) - value
     since = max((d["read_from"] for d in data.values() if d.get("read_from")), default="")
@@ -432,7 +447,7 @@ def view(settings, today: date | None = None, demo: bool = False) -> dict:
     payments.sort(key=lambda p: p["date"], reverse=True)
     known = [a["value"] for a in accounts if a["value"] is not None]
     return {"linked": True, "accounts": accounts, "total": sum(known), "complete": len(known) == len(accounts),
-            "months": [months[k] for k in sorted(months)], "payments": payments[:500], "history": _history(rows, data, today)}
+            "months": [months[k] for k in sorted(months)], "payments": payments[:limit], "history": _history(rows, data, today)}
 
 
 def _demo_bank(today: date) -> tuple[list[dict], dict]:

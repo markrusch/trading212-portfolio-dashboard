@@ -167,9 +167,9 @@
       const b = BK.history; const t0 = Date.parse(b.from + 'T00:00:00Z'); const k0 = Math.max(0, dates.findIndex(d => d >= b.from)); const past = dates.length && dates[dates.length - 1] >= b.from;
       const ds = past ? dates.slice(k0) : dates.slice(-1), v = past ? val.slice(k0) : val.slice(-1), p = past ? dep.slice(k0) : dep.slice(-1); const n1 = ds.length - 1;
       const bankAt = d => b.values[Math.max(0, Math.min(b.values.length - 1, Math.round((Date.parse(d + 'T00:00:00Z') - t0) / 864e5)))];
-      const out = (D.brokers || []).filter(x => x.in_history === false && ok(x.value)); const flat = sum(out.map(x => x.value)); // a broker without a usable past is drawn level
+      const out = (D.brokers || []).filter(x => x.in_history === false && ok(x.value)); const W0 = wealth(), flat = sum(out.map(x => x.value)) + W0.plus - W0.debt; // what has no usable past is drawn level
       const gain = v.map((x, i) => x - p[i]); const y = v.map((x, i) => x + flat + bankAt(ds[i])); y[n1] = wealth().net; gain[n1] = gainNow();
-      return { mode, dates: ds, y, ref: v.map(x => x + flat), gain, end: wealth().net, late: k0 > 0, level: [...b.level, ...out.map(x => x.name)] };
+      return { mode, dates: ds, y, ref: v.map(x => x + flat - W0.plus + W0.debt), gain, end: wealth().net, late: k0 > 0, level: [...b.level, ...out.map(x => x.name), ...(W0.plus || W0.debt ? ['your other amounts'] : [])] };
     }
     return mode === 'gain' ? { mode, dates, y: val.map((v, i) => (i === val.length - 1 ? gainNow() : v - dep[i])), dep, ref: null, end: null } : { mode: 'value', dates, y: val, ref: dep, end: a.total_value };
   }
@@ -337,10 +337,11 @@
   function wealth() {
     const a = D.account; const linked = !!(BK && BK.linked); const banks = linked ? BK.accounts : []; const brokers = brokerList().filter(b => b.status !== 'setup');
     const bank = linked ? BK.total : 0; const inv = a.total_value, bcash = a.cash, hold = a.invested, other = inv - bcash - hold; // other: on its way, such as card payments and orders not booked yet
+    const more = (linked && BK.other) || [], own = more.filter(x => x.counts), plus = sum(own.filter(x => x.value > 0).map(x => x.value)), debt = -sum(own.filter(x => x.value < 0).map(x => x.value));
     const gaps = [...banks.filter(x => !ok(x.value)).map(x => x.label), ...brokers.filter(x => !ok(x.value)).map(x => x.name)];
-    return { linked, banks, brokers, bank, inv, bcash, hold, other: Math.abs(other) < 1 ? 0 : other, cash: bank + bcash, net: bank + inv, gaps };
+    return { linked, banks, brokers, bank, inv, bcash, hold, other: Math.abs(other) < 1 ? 0 : other, cash: bank + bcash, more, plus, debt, all: bank + inv + plus, net: bank + inv + plus - debt, gaps }; // all: before debts
   }
-  const ofAll = (x, w) => F.pct(w.net > 0 ? x / w.net : NaN, x / w.net < 0.095 ? 1 : 0);
+  const ofAll = (x, w) => F.pct(w.all > 0 ? x / w.all : NaN, x / w.all < 0.095 ? 1 : 0);
 
   const gainNow = () => { const a = D.account, h = D.account_history; return a.total_value - (ok(a.net_deposits) ? a.net_deposits : h.net_deposits[h.net_deposits.length - 1]); };
 
@@ -355,9 +356,9 @@
   }
 
   // ---------------------------------------------------------------- the bar and its parts
-  const PARTS = w => [['hold', 'Invested', w.hold, '--s1'], ['bcash', 'Cash at brokers', w.bcash, '--s4'], ...(w.other ? [['other', 'Not booked yet', w.other, '--s6']] : []), ...(w.linked ? [['bank', 'Bank accounts', w.bank, '--s3']] : [])];
-  const moneyBar = (w, lit = null) => `<span class="mbar" aria-hidden="true">${PARTS(w).filter(p => p[2] > 0).map(p => `<i class="${lit && !lit.includes(p[0]) ? 'dim' : ''}" style="flex:${(p[2] / w.net).toFixed(4)};background:var(${p[3]})"></i>`).join('')}</span>`;
-  const moneyKey = w => `<div class="mkey">${PARTS(w).map(p => `<span><i style="background:var(${p[3]})"></i>${p[1]} <b class="num">${F.money(p[2])}</b> <small>${ofAll(p[2], w)}</small></span>`).join('')}</div>`;
+  const PARTS = w => [['hold', 'Invested', w.hold, '--s1'], ['bcash', 'Cash at brokers', w.bcash, '--s4'], ...(w.other ? [['other', 'Not booked yet', w.other, '--s6']] : []), ...(w.linked ? [['bank', 'Bank accounts', w.bank, '--s3']] : []), ...(w.plus ? [['plus', 'Other amounts', w.plus, '--s7']] : [])];
+  const moneyBar = (w, lit = null) => `<span class="mbar" aria-hidden="true">${PARTS(w).filter(p => p[2] > 0).map(p => `<i class="${lit && !lit.includes(p[0]) ? 'dim' : ''}" style="flex:${(p[2] / w.all).toFixed(4)};background:var(${p[3]})"></i>`).join('')}</span>`;
+  const moneyKey = w => `<div class="mkey">${PARTS(w).map(p => `<span><i style="background:var(${p[3]})"></i>${p[1]} <b class="num">${F.money(p[2])}</b> <small>${ofAll(p[2], w)}</small></span>`).join('')}${w.debt ? `<span><i style="background:var(--mut)"></i>Owed <b class="num">${F.money(-w.debt)}</b></span>` : ''}</div>`;
 
   // ---------------------------------------------------------------- every account with its balance
   function accountsCard(full) {
@@ -370,15 +371,62 @@
     return card(w.linked ? 'All your accounts' : 'Your investments', `${moneyBar(w)}${moneyKey(w)}
       ${w.linked ? head(plural(w.banks.length, 'bank account'), w.bank, '--s3') + w.banks.map((a, i) => row(`data-bank="${i}"`, esc(a.label), `${esc(a.bank)}${a.last4 ? ' ··' + esc(a.last4) : ''}${sym(a)}${a.joint && ok(a.full) ? `, joint: ${F.pct(a.share, 0)} of ${F.money(a.full)}` : ''}`, a.value, stat(a))).join('') : ''}
       ${head(plural(w.brokers.length, 'investment account'), w.inv, '--s1') + w.brokers.map(b => row(`data-broker="${esc(b.name)}"`, esc(b.name), ok(b.value) ? `${many(b)}, ${F.money(b.cash)} cash` : 'Not connected', b.value, late[b.status] ? late[b.status](b) : D.meta.generated ? F.ago(D.meta.generated) : '')).join('')}
+      ${w.more.length || (full && canEdit()) ? othersList(w, full, row) : ''}
       ${w.gaps.length ? `<p class="note">Without ${w.gaps.map(esc).join(' and ')}, which could not be read.</p>` : ''}${!full && D.meta.new_money ? `<p class="note">New savings go to <b>${esc(D.meta.new_money)}</b>.</p>` : ''}`, '', 'accts');
   }
   function bindAccounts(el) {
+    $$('[data-amount]', el).forEach(r => r.addEventListener('click', () => { if (S.tab !== 'accounts') { location.hash = 'accounts'; return; } if (canEdit()) amountForm(BK.other.find(x => x.id === r.dataset.amount)); }));
+    const add = $('#amt-add', el); if (add) add.addEventListener('click', () => amountForm(null));
     $$('[data-broker]', el).forEach(r => r.addEventListener('click', () => { S.hBroker = r.dataset.broker; S.hSearch = ''; location.hash = 'holdings'; }));
     $$('[data-bank]', el).forEach(r => r.addEventListener('click', () => { S.bAcc = +r.dataset.bank; S.bLimit = 40; if (S.tab === 'accounts') { render(); const p = $('#acc-pay'); if (p) p.scrollIntoView({ behavior: REDUCED ? 'auto' : 'smooth', block: 'start' }); } else location.hash = 'accounts'; }));
   }
 
+  // ---------------------------------------------------------------- amounts kept by hand: what has no safe connection
+  const KIND = { friends: ['Friends (WieBetaaltWat)', 'WieBetaaltWat', 1], pension: ['Pension', 'Pension', 0], tax: ['Tax refund or bill', 'Income tax', 1], loan: ['Loan or debt', 'Loan', 1], savings: ['Savings elsewhere', 'Savings', 1], other: ['Something else', '', 1] };
+  const canEdit = () => LIVE && !VIEW && !!BK && Array.isArray(BK.other);
+  function othersList(w, full, row) {
+    const edit = full && canEdit(); const line = x => row(`data-amount="${esc(x.id)}"`, esc(x.name), `${(KIND[x.kind] || KIND.other)[0]}${x.value < 0 ? ', you owe this' : ''}`, x.value, `Set ${F.date(x.updated)}`);
+    const inn = w.more.filter(x => x.counts), out = w.more.filter(x => !x.counts); const tot = w.plus - w.debt;
+    return `${inn.length ? `<div class="acct-g"><span><i style="background:var(--s7)"></i>${plural(inn.length, 'other amount')}</span><span><b class="num">${F.money(tot)}</b></span></div>${inn.map(line).join('')}` : ''}
+      ${out.length ? `<div class="acct-g"><span>Not in your total</span></div>${out.map(line).join('')}` : ''}${edit ? '<button class="btn" id="amt-add" style="margin-top:14px">Add an amount</button><p class="note">For what has no safe connection, such as WieBetaaltWat, your pension, a tax refund or bill, or a loan.</p>' : ''}`;
+  }
+  // 1.250,50 and 1,250.50 and 1250 all work
+  function readAmount(t) {
+    t = String(t).replace(/[^\d.,-]/g, ''); const c = t.lastIndexOf(','), p = t.lastIndexOf('.'); const at = Math.max(c, p);
+    if (at >= 0) { const only = c < 0 || p < 0; const tail = t.length - at - 1; const thousands = only && tail === 3; t = thousands ? t.replace(/[.,]/g, '') : t.slice(0, at).replace(/[.,]/g, '') + '.' + t.slice(at + 1); }
+    return t && isFinite(+t) ? Math.abs(+t) : NaN;
+  }
+  const takeBank = r => { BK = r; dataVer++; render(); };
+  function amountForm(x) {
+    lastFocus = document.activeElement; const it = x || { kind: 'friends', name: '', value: NaN, counts: true };
+    $('#modal-root').innerHTML = `<div class="modal-scrim" id="amt-scrim"><form class="help amt" role="dialog" aria-modal="true" aria-label="${x ? 'Change amount' : 'Add an amount'}"><h3>${x ? 'Change amount' : 'Add an amount'}</h3>
+      <label>What is it?<select id="amt-kind">${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${k === it.kind ? 'selected' : ''}>${v[0]}</option>`).join('')}</select></label>
+      <label>Name<input id="amt-name" maxlength="40" autocomplete="off" value="${esc(it.name)}" placeholder="${esc(KIND[it.kind][1])}"></label>
+      <label>Amount in euros<input id="amt-value" inputmode="decimal" autocomplete="off" value="${ok(it.value) ? esc(String(Math.abs(it.value)).replace('.', ',')) : ''}"></label>
+      <label id="amt-dir">Who gets it?<select id="amt-owe"><option value="0">I get or have this</option><option value="1" ${it.value < 0 ? 'selected' : ''}>I owe this</option></select></label>
+      <label class="amt-c"><input type="checkbox" id="amt-counts" ${it.counts ? 'checked' : ''}> Count it in “All your money”</label><p class="amt-e neg" role="alert"></p>
+      <div class="amt-b">${x ? '<button type="button" class="btn" id="amt-del">Remove</button>' : ''}<span></span><button type="button" class="btn" id="amt-no">Cancel</button><button class="btn primary" id="amt-ok">Save</button></div></form></div>`;
+    const kind = $('#amt-kind'), name = $('#amt-name'); const shape = first => { const k = KIND[kind.value]; name.placeholder = k[1]; $('#amt-dir').hidden = kind.value === 'loan' || kind.value === 'pension' || kind.value === 'savings'; if (!first) $('#amt-counts').checked = !!k[2]; };
+    $('#amt-value').addEventListener('input', () => { $('.amt-e').textContent = ''; }); shape(true); kind.addEventListener('change', () => shape(false));
+    const send = async (path, body) => { const b = $('#amt-ok'); b.disabled = true; try { const r = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' }, body: JSON.stringify(body) }); const j = await r.json(); if (!r.ok) throw new Error(j.error || 'That could not be saved.'); closeModal(); takeBank(j); } catch (e) { const m = $('.amt-e'); if (m) m.textContent = e instanceof TypeError ? UNREACHABLE : e.message; b.disabled = false; } };
+    $('.amt').addEventListener('submit', e => { e.preventDefault(); const v = readAmount($('#amt-value').value); if (!ok(v)) { $('.amt-e').textContent = 'Fill in an amount, for example 62,50.'; return; }
+      send('/api/amounts/save', { id: x ? x.id : '', kind: kind.value, name: name.value.trim() || KIND[kind.value][1], amount: v, owe: kind.value === 'loan' || (!$('#amt-dir').hidden && $('#amt-owe').value === '1'), counts: $('#amt-counts').checked }); });
+    $('#amt-no').addEventListener('click', closeModal); $('#amt-scrim').addEventListener('mousedown', e => { if (e.target.id === 'amt-scrim') closeModal(); });
+    const del = $('#amt-del'); if (del) del.addEventListener('click', () => send('/api/amounts/delete', { id: x.id })); (x ? $('#amt-value') : kind).focus();
+  }
+
+  // ---------------------------------------------------------------- box 3: worked out by the server, shown with its steps
+  function box3Card() {
+    const b = BK && BK.box3; if (!b) return ''; const r = b.rates, p = x => F.pct(x, 2), same = b.low === b.high; const base = b.bank + b.broker_cash + b.invested + b.other - Math.max(0, b.debts - r.debt_free);
+    const line = (l, v, s = '') => `<div class="acc-row"><div><b>${l}</b>${s ? `<div class="tk">${s}</div>` : ''}</div><div class="acc-v num">${v}</div></div>`;
+    return card(`Box 3 estimate for ${b.year}`, `<div class="b3"><b class="num">${same ? F.money(b.low) : `${F.money(b.low)} to ${F.money(b.high)}`}</b><span>${b.high ? `About ${F.money(b.high / 12)} a month${same ? '' : ' at most'}` : 'You stay under the tax-free amount'}</span></div>
+      <div class="acc">${line('Money at banks', F.money(b.bank), `Assumed return ${p(r.bank)}, provisional`)}${line('Investments', F.money(b.invested + b.other), `Assumed return ${p(r.other)}`)}${b.broker_cash ? line('Cash at your brokers', F.money(b.broker_cash), same ? '' : 'Low estimate: counts as bank money. High: as an investment') : ''}${b.debts ? line('Debts', F.money(-b.debts), `The first ${F.money(r.debt_free)} does not count`) : ''}${line('Tax-free amount', F.money(r.free), base > r.free ? `${F.money(base - r.free)} is above it. Tax: ${F.pct(r.rate, 0)} of the assumed return on that part` : 'For one person')}</div>
+      <p class="note">What you had when ${b.year} began decides this.${b.rules !== b.year ? ` It uses the percentages of ${b.rules}.` : ''} ${b.notes.map(esc).join(' ')} An estimate for one person without a tax partner, with your share of joint accounts. Your pension is not in box 3. If your real return was lower, you may owe less. Not tax advice.</p>`, 'From your own balances');
+  }
+
   // ---------------------------------------------------------------- money in and out
   function flowCard(n = 6) {
+    if (innerWidth < 700) n = Math.min(n, 6);
     const f = flows(); if (!f || !f.months.length) return ''; const L = f.months.slice(-n); const top = Math.max(...L.flatMap(m => [m.in, m.out]), 1); const left = f.in - f.out;
     const bar = (v, c, m) => `<i class="${m.full ? '' : 'part'}" style="height:${Math.max(v / top * 100, v > 0 ? 2 : 0).toFixed(1)}%;background:var(${c})"></i>`;
     const words = m => `${F.monthLong(m.month)}${m.cur ? ', so far' : m.full ? '' : ', partly read'}: ${F.money(m.in)} in, ${F.money(m.out)} out`;
@@ -422,14 +470,14 @@
     const f = flows(); const t = T(); const nf2 = f.full.length; const sv = D.savings;
     // what the money goes to: bank payments and the Trading 212 card use the same groups
     const B = {}; f.full.forEach(m => { Object.entries(m.buckets).forEach(([k, v]) => { B[k] = (B[k] || 0) + v; }); if (sv && m.i >= 0) Object.entries(sv.by_bucket || {}).forEach(([k, v]) => { if (v[m.i] > 0) B[k] = (B[k] || 0) + v[m.i]; }); });
-    const top = Object.entries(B).sort((x, y) => y[1] - x[1]).slice(0, 9); const most = top.length ? top[0][1] : 1;
-    const kinds = { in: 'Money in', out: '', own: 'Between own accounts' };
+    const top = Object.entries(B).filter(x => x[1] > 0).sort((x, y) => y[1] - x[1]).slice(0, 9); const most = top.length ? top[0][1] : 1;
+    const kinds = { in: 'Money in', out: '', own: 'Between own accounts', back: 'Repaid to you' };
     if (S.bAcc !== 'all' && !b.accounts[S.bAcc]) S.bAcc = 'all';
-    const q = S.bSearch.toLowerCase(); const P = b.payments.filter(p => (S.bAcc === 'all' || p.n === S.bAcc) && (S.bKind === 'all' || p.kind === S.bKind) && (!q || (p.name + ' ' + (p.bucket || '')).toLowerCase().includes(q)));
-    const list = P.slice(0, S.bLimit).map(p => `<div class="acc-row"><div><b>${esc(p.name)}</b><div class="tk">${F.date(p.date)}, ${esc(p.account)}${p.bucket || kinds[p.kind] ? ', ' + esc(p.bucket || kinds[p.kind]) : ''}</div></div><div class="acc-v ${p.kind === 'own' ? 'mut' : p.value > 0 ? 'pos' : ''}">${F.money(p.value, 2, true)}</div></div>`).join('');
+    const q = S.bSearch.toLowerCase(); const P = b.payments.filter(p => (S.bAcc === 'all' || p.n === S.bAcc) && (S.bKind === 'all' || p.kind === S.bKind || (S.bKind === 'in' && p.kind === 'back')) && (!q || (p.name + ' ' + (p.note || '') + ' ' + (p.bucket || '')).toLowerCase().includes(q)));
+    const list = P.slice(0, S.bLimit).map(p => `<div class="acc-row"><div><b>${esc(p.name)}</b>${p.note && p.note !== p.name ? `<div class="acc-n">${esc(p.note)}</div>` : ''}<div class="tk">${F.date(p.date)}, ${esc(p.account)}${kinds[p.kind] || p.bucket ? ', ' + esc(kinds[p.kind] || p.bucket) : ''}</div></div><div class="acc-v ${p.kind === 'own' ? 'mut' : p.value > 0 ? 'pos' : ''}">${F.money(p.value, 2, true)}</div></div>`).join('');
     const silent = b.accounts.filter(a => !a.payments).map(a => a.label);
     el.innerHTML = `<div class="kpis">
-        ${kpi('All your money', F.money(w.net), w.gaps.length ? `Without ${w.gaps.map(esc).join(', ')}` : `${plural(w.banks.length + w.brokers.length, 'account')} together`)}
+        ${kpi('All your money', F.money(w.net), w.gaps.length ? `Without ${w.gaps.map(esc).join(', ')}` : w.debt || w.plus ? `With ${F.money(w.plus - w.debt)} in other amounts` : `${plural(w.banks.length + w.brokers.length, 'account')} together`)}
         ${kpi('Bank accounts', F.money(w.bank), `${ofAll(w.bank, w)} of all your money`)}
         ${kpi('Investment accounts', F.money(w.inv), `${F.money(w.hold)} invested, ${F.money(w.bcash)} cash`)}
         ${kpi('All cash', F.money(w.cash), f.out > 0 ? `Covers ${plural(Math.floor(w.cash / f.out), 'month')} of spending` : `${ofAll(w.cash, w)} of all your money`)}
@@ -438,11 +486,12 @@
       </div><div class="gap"></div>
       <div class="grid g-do"><div class="stack">${accountsCard(true)}${flowCard(12)}</div>
         ${card('Where the money goes', top.length ? `<div class="acc">${top.map(([k, v]) => `<div class="acc-b"><span>${esc(k)}</span><b>${F.money(v / nf2)}</b><i style="width:${(v / most * 100).toFixed(1)}%;background:${t.s[0]}"></i></div>`).join('')}</div>` : '<p class="mut">No full month of payments yet.</p>', 'Average per month, banks and Trading 212 card')}</div>
-      <div class="gap"></div><div id="acc-pay"></div>
+      ${BK.agent ? `<div class="gap ag-ask-btn"></div><div class="card ag-ask-btn money-ask"><div><b>Ask the agent about your money</b><p>It can read your accounts and payments, in a conversation without web access.</p></div><div>${MONEY_PROMPTS.slice(0, 3).map(([l], i) => `<button class="btn" data-mq="${i}">${esc(l)}</button>`).join('')}</div></div>` : ''}
+      <div class="gap"></div>${box3Card()}<div class="gap"></div><div id="acc-pay"></div>
       ${card('Bank payments', `<div class="controls acc-ctl"><label class="select"><span>Account</span><select id="acc-sel" aria-label="Account"><option value="all">All</option>${b.accounts.map((a, i) => `<option value="${i}" ${S.bAcc === i ? 'selected' : ''}>${esc(a.label)}</option>`).join('')}</select></label>${seg('bKind', [['all', 'All'], ['in', 'In'], ['out', 'Out'], ['own', 'Own transfers']], S.bKind)}<input type="search" id="acc-q" placeholder="Search payments" aria-label="Search payments" value="${esc(S.bSearch)}"></div>
         ${list ? `<div class="acc">${list}</div>` : `<p class="mut">${b.payments.length ? 'No payments match.' : 'No payments read yet.'}</p>`}${P.length > S.bLimit ? '<button class="btn" id="acc-more" style="margin-top:12px">Show more</button>' : ''}`, 'Your share of each payment')}
-      <p class="note">Banks are read at most every six hours.${silent.length ? ` Payments of ${silent.map(esc).join(' and ')} are not read, by your choice.` : ''} Payments with your Trading 212 card are listed on the Savings page. Bank data never goes to the research agent, the daily email or the saved dashboard file.</p>`;
-    bindAccounts(el);
+      <p class="note">Banks are read at most every six hours.${silent.length ? ` Payments of ${silent.map(esc).join(' and ')} are not read, by your choice.` : ''} Payments with your Trading 212 card are listed on the Savings page. Tikkies and other repayments lower your spending; they are not income. ${BK.agent ? 'The agent sees your balances and monthly totals, and single payments only in a My money conversation; what it reads is sent to Anthropic.' : 'The agent cannot see your bank data.'} Bank data never goes to the daily email or the saved dashboard file.</p>`;
+    bindAccounts(el); $$('[data-mq]', el).forEach(x => x.addEventListener('click', () => agAsk(MONEY_PROMPTS[+x.dataset.mq][1], 'money')));
     bindSegs(el, { bKind: v => { S.bKind = v; S.bLimit = 40; render(); } });
     $('#acc-sel', el).addEventListener('change', e => { S.bAcc = e.target.value === 'all' ? 'all' : +e.target.value; S.bLimit = 40; render(); });
     $('#acc-q', el).addEventListener('input', e => { S.bSearch = e.target.value; S.bLimit = 40; render(); const i = $('#acc-q'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); });

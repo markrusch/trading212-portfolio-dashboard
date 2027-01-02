@@ -232,8 +232,8 @@ def _sample_status(d):
 
 
 def _sample_bank(d):
-    from . import bank
-    return bank.view(load_settings(), demo=True)
+    from . import money
+    return {**money.page(load_settings(), demo=True), "agent": False}
 
 
 SAMPLE_ROUTES: dict[tuple[str, str], Callable[[dict], object]] = {
@@ -256,8 +256,25 @@ def _status(q):
 
 @route("GET", "/api/bank", phone=True)
 def _bank(q):
-    from . import bank
-    return bank.view(load_settings())
+    from . import money
+    return money.page(load_settings())
+
+
+@route("POST", "/api/amounts/save", phone=True)
+def _amount_save(d):
+    from . import money
+    try:
+        money.save_amount(d)
+    except money.AmountError as exc:
+        raise Refused(400, str(exc)) from exc
+    return money.page(load_settings())
+
+
+@route("POST", "/api/amounts/delete", phone=True)
+def _amount_delete(d):
+    from . import money
+    money.delete_amount(_text(d, "id", 40))
+    return money.page(load_settings())
 
 
 @route("GET", "/api/plan", phone=True)
@@ -294,7 +311,7 @@ def _saxo_login(d):
 def _agent_status(q):
     from . import agent as AG
     cfg = AG.agent_settings()
-    return {"configured": AG.api_key_present(), **{k: cfg[k] for k in ("model", "effort", "max_cost_per_turn_usd", "web_search")}}
+    return {"configured": AG.api_key_present(), **{k: cfg[k] for k in ("model", "effort", "max_cost_per_turn_usd", "web_search", "bank_data")}}
 
 
 @route("GET", "/api/agent/threads", phone=True)
@@ -309,7 +326,7 @@ def _agent_thread(q):
     t = AG._threads.get(_text(q, "id")) or AG.Thread.load(_text(q, "id"))
     if not t:
         raise Refused(404, "not found")
-    return {"id": t.id, "title": t.title, "display": t.display, "usage": t.usage, "running": t.running, "seq": len(t.events), "last": t.last}
+    return {"id": t.id, "title": t.title, "mode": t.mode, "display": t.display, "usage": t.usage, "running": t.running, "seq": len(t.events), "last": t.last}
 
 
 @route("GET", "/api/agent/events", phone=True)

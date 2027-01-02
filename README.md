@@ -96,11 +96,11 @@ Your settings live in `config.toml`, created on first run. [docs/configuration.m
 
 - The server listens on `127.0.0.1` only and refuses cross-site requests. There is no telemetry.
 - Credentials stay in `.env`. Account data stays in `data/`, `output/` and `logs/`. Git ignores all of these, and `config.toml`.
-- Bank keys, bank data and phone passkeys are stored outside the project folder, in your user profile. Bank data is never part of the report, so it does not reach the email, the saved HTML file or the research agent.
+- Bank keys, bank data and phone passkeys are stored outside the project folder, in your user profile. Bank data is never part of the report, so it does not reach the email or the saved HTML file. The research agent sees it only if you turn on `bank_data`; single payments then stay in separate conversations without web access.
 - The iPhone app needs your Tailscale network, your login and Face ID. Nothing is open to the internet.
 - If you set the iPhone app to work with the computer off, a locked copy of your figures is kept at Supabase. The key stays on your computer and phone.
 - Market data requests send the ticker symbols you hold to Yahoo Finance. The live page loads everything else from your own computer; the saved HTML snapshot gets its charting library from jsDelivr.
-- If you enable the daily email, the report goes through your mail provider. If you enable the research agent, the portfolio data it uses is sent to Anthropic.
+- If you enable the daily email, the report goes through your mail provider. If you enable the research agent, the data it uses is sent to Anthropic.
 - These files are not encrypted. Anyone with access to your user account can read them.
 
 To report a vulnerability, see [SECURITY.md](SECURITY.md).

@@ -191,10 +191,10 @@ def setup(url: str, key: str) -> Path:
 
 # ---------------------------------------------------------------- the locked copy
 def snapshot() -> bytes:
-    from . import bank, plan_tools as PT
+    from . import money, plan_tools as PT
     text = report_file().read_text(encoding="utf-8")
     json.loads(text)        # half-written by a refresh? then not now
-    parts = {"made": datetime.now().isoformat(timespec="seconds"), "report": text, "bank": bank.view(load_settings()), "plan": PT.load_plan()}
+    parts = {"made": datetime.now().isoformat(timespec="seconds"), "report": text, "bank": money.page(load_settings()), "plan": PT.load_plan()}
     return gzip.compress(json.dumps(parts, separators=(",", ":"), default=str).encode("utf-8"), 9, mtime=0)
 
 

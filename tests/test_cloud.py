@@ -55,7 +55,7 @@ def test_the_copy_opens_with_the_key_and_only_then(supa):
     assert cloud.publish()
     (name, (text, minutes)), = supa.items.items()
     d = json.loads(gzip.decompress(cloud.unseal(secret(), "copy", text)))
-    assert json.loads(d["report"])["account"]["total_value"] == 81234.5 and d["bank"] == {"linked": False, "accounts": []} and minutes is None
+    assert json.loads(d["report"])["account"]["total_value"] == 81234.5 and not d["bank"]["linked"] and d["bank"]["accounts"] == d["bank"]["other"] == [] and minutes is None
     with pytest.raises(InvalidTag):
         cloud.unseal(b"x" * 32, "copy", text)
     raw = bytearray(base64.b64decode(text))

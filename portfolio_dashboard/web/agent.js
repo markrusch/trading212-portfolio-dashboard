@@ -1,8 +1,15 @@
   // ================================================================== RESEARCH AGENT (chat UI)
   // Inlined into app.js after quant.js. Talks to the local server (/api/agent/*); the API key stays server-side.
   const AG = { thread: store.get('agThread', null), display: [], live: null, running: false, seq: 0, timer: null, status: '', turnCost: 0,
-    threadCost: 0, threads: [], memory: null, journal: null, cfg: null, side: store.get('agSide', 'threads'), draft: '', startedAt: null, step: 0, unseen: false, charts: {}, reports: null, follow: true, stopping: false, sending: false, offline: false,
+    threadCost: 0, threads: [], memory: null, journal: null, cfg: null, side: store.get('agSide', 'threads'), draft: '', startedAt: null, step: 0, unseen: false, charts: {}, reports: null, follow: true, stopping: false, sending: false, offline: false, mode: '', start: '',
     desk: null, deskTab: store.get('agDeskTab', 'explore'), dkOpen: null };
+  const MONEY_PROMPTS = [
+    ['Where does my money go?', 'Where does my money go? Compare the last three full months with the months before, name what changed and why, and show the largest categories per month.'],
+    ['Find my subscriptions', 'List my recurring payments with the cost per year. Which ones went up in price, look double, or have I possibly forgotten?'],
+    ['How much can I invest?', 'How much can I safely invest each month, given my income, my spending, how much they vary, and all my cash? Show how you get there and what could go wrong.'],
+    ['This month so far', 'How is this month going compared with a normal month at the same point? What is still to come, such as rent and subscriptions?'],
+    ['Shared costs', 'How much did I pay and get back through Tikkies and shared costs in the last twelve months, and did I advance more than I got back?'],
+  ];
   const agHeaders = { 'Content-Type': 'application/json', 'X-Requested-With': 'dashboard' };
   const agGet = async url => { const r = await fetch(url, { cache: 'no-store' }); if (!r.ok) throw new Error(r.status); return r.json(); };
   const agPost = async (url, body) => { const r = await fetch(url, { method: 'POST', headers: agHeaders, body: JSON.stringify(body || {}) }); const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || r.status); return j; };
@@ -42,7 +49,7 @@
       .replace(/`([^`]+)`/g, '<code>$1</code>')
       .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
       .replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, '$1<i>$2</i>')
-      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, (m, t, u) => `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`);
+      .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, (m, t, u) => (AG.mode === 'money' ? t : `<a href="${u}" target="_blank" rel="noopener noreferrer">${t}</a>`)); // no links next to payments: a click could carry data out
     const lines = String(src || '').replace(/\r/g, '').split('\n'); const out = []; let i = 0;
     while (i < lines.length) {
       const l = lines[i];
@@ -71,7 +78,7 @@
   }
 
   // ---------------------------------------------------------------- rendering of one conversation
-  const TOOL_LABEL = { get_portfolio_overview: ['Portfolio', '◧'], get_framework_snapshot: ['Framework', '◎'], analyze_security: ['Analyse', '⚖'],
+  const TOOL_LABEL = { get_money_overview: ['Your money', '€'], get_payments: ['Payments', '€'], get_recurring_payments: ['Recurring costs', '↻'], get_portfolio_overview: ['Portfolio', '◧'], get_framework_snapshot: ['Framework', '◎'], analyze_security: ['Analyse', '⚖'],
     search_securities: ['Find', '⌕'], get_holding_detail: ['Holding', '◫'], get_market_and_risk_context: ['Risk context', '≈'], get_research_journal: ['Journal', '☰'],
     log_research_note: ['Log idea', '✎'], get_strategy_lab: ['Strategy lab', '⚗'], test_strategy: ['Test strategy', '⚗'], get_pipeline: ['Pipeline', '☰'], file_idea: ['File idea', '✎'], move_idea: ['Check idea', '⚖'], memory: ['Memory', '◆'], web_search: ['Web search', '⌕'], web_fetch: ['Read page', '↗'],
     code_execution: ['Filter results', '⚙'], bash_code_execution: ['Filter results', '⚙'], text_editor_code_execution: ['Filter results', '⚙'],
@@ -83,6 +90,7 @@
     if (name === 'memory') return `${inp.command || ''} ${inp.path || inp.old_path || ''}`;
     if (name === 'web_search') return inp.query || '';
     if (name === 'web_fetch') return inp.url || '';
+    if (name === 'get_payments') return [inp.search, inp.category, inp.group_by && 'per ' + inp.group_by].filter(Boolean).join(', ');
     return inp.symbol || inp.query || inp.identifier || inp.section || inp.title || inp.name || '';
   };
   function partHtml(p) {
@@ -100,7 +108,7 @@
   }
   const plural = (n, a, b) => `${n} ${n === 1 ? a : (b || a + 's')}`;
   const fmtDur = s => (s == null ? '' : s < 60 ? `${Math.round(s)}s` : `${Math.floor(s / 60)}m ${String(Math.round(s % 60)).padStart(2, '0')}s`);
-  const TOOL_VERB = { memory: 'Using its memory', get_portfolio_overview: 'Reading your portfolio', get_framework_snapshot: 'Reading the Next-trades framework',
+  const TOOL_VERB = { get_money_overview: 'Reading your accounts', get_payments: 'Going through your payments', get_recurring_payments: 'Looking for recurring costs', memory: 'Using its memory', get_portfolio_overview: 'Reading your portfolio', get_framework_snapshot: 'Reading the Next-trades framework',
     analyze_security: 'Testing securities', search_securities: 'Searching for instruments', get_holding_detail: 'Looking into a holding',
     get_market_and_risk_context: 'Checking market and risk context', get_research_journal: 'Reviewing past ideas', log_research_note: 'Logging ideas',
     web_search: 'Searching the web', web_fetch: 'Reading a web page', code_execution: 'Filtering search results',
@@ -204,7 +212,7 @@
     const key = `${AG.thread}|${AG.display.length}|${AG.running}`;
     if (AG.histKey !== key || AG.histRef !== AG.display) {
       AG.histKey = key; AG.histRef = AG.display;
-      hist.innerHTML = AG.display.map(it => itemHtml(it, false)).join('') || (AG.live ? '' : `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`);
+      hist.innerHTML = AG.display.map(it => itemHtml(it, false)).join('') || (AG.live ? '' : AG.start === 'money' ? '<div class="ag-empty"><div class="ag-empty-t">Your money analyst</div><p>Goes through your accounts and payments: what comes in, where it goes, which costs return and what you can invest.</p></div>' : `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`);
       plotAgCharts(hist);
     }
     const sel = getSelection(), selecting = sel && !sel.isCollapsed && live.contains(sel.anchorNode);
@@ -225,7 +233,9 @@
     btn.textContent = AG.running ? 'Steer' : 'Send'; btn.disabled = !!AG.sending || AG.stopping || (AG.cfg && !AG.cfg.configured);
     stop.hidden = !AG.running; stop.disabled = AG.stopping; stop.textContent = AG.stopping ? 'Stopping…' : 'Stop';
     ta.placeholder = AG.running ? 'Give it a new direction while it works, e.g. “focus on Europe” or “skip the news”…' : 'Ask for research, a deep-dive, or to remember something about you…  (Enter to send, Shift+Enter for a new line)';
-    $('.ag-quick').hidden = AG.running || AG.display.length > 0;
+    const fresh = !AG.running && !AG.display.length; $('.ag-quick').hidden = !fresh; const kb0 = $('#ag-kind'); kb0.hidden = !fresh || !(AG.cfg && AG.cfg.bank_data); const mny = (fresh ? AG.start : AG.mode) === 'money';
+    $('.ag-title').textContent = mny ? 'My money' : 'Research agent'; if (AG.cfg && AG.cfg.configured) $('#ag-cfg').textContent = mny ? 'Reads your accounts and payments. No web access, and nothing is changed.' : agCfgText();
+    if (mny && !AG.running) ta.placeholder = 'Ask about your income, spending, subscriptions or savings…';
     $('#ag-latest').hidden = AG.follow;
     const c = $('#ag-cost'); if (c) c.textContent = AG.thread ? `This conversation $${AG.threadCost.toFixed(2)}` : '';
   }
@@ -289,7 +299,7 @@
   }
   async function loadThread(id) {
     const t = await agGet(`/api/agent/thread?id=${encodeURIComponent(id)}`);
-    AG.thread = t.id; store.set('agThread', t.id); AG.threadCost = t.usage?.cost_usd || 0;
+    AG.thread = t.id; AG.mode = t.mode || ''; store.set('agThread', t.id); AG.threadCost = t.usage?.cost_usd || 0;
     if (t.running) { // rebuild the live answer from the event log
       const lastA = t.display[t.display.length - 1];
       AG.display = t.display.slice(0, -1); AG.live = { role: 'assistant', parts: [] }; AG.seq = 0; AG.running = true; AG.turnCost = 0;
@@ -301,7 +311,7 @@
   async function loadReports() { try { AG.reports = (await agGet('/api/agent/reports')).reports; drawSide(); } catch (e) { /* ignore */ } }
   async function loadJournal() { try { AG.journal = (await agGet('/api/agent/journal')).entries; drawSide(); } catch (e) { /* ignore */ } }
 
-  async function agSend(text, mode = '') {
+  async function agSend(text, mode = AG.thread ? '' : AG.start) {
     text = (text || '').trim(); if (!text || AG.sending || AG.stopping) return;
     const clear = () => { const ta = $('#ag-input'); if (ta) ta.value = ''; AG.draft = ''; };
     AG.follow = true;
@@ -316,7 +326,7 @@
     AG.sending = true; drawControls();
     try {
       const r = await agPost('/api/agent/send', { thread_id: AG.thread, message: text, snapshot: agentSnapshot(), mode });
-      if (AG.thread !== r.thread_id) { AG.display = []; }
+      if (AG.thread !== r.thread_id) { AG.display = []; AG.mode = mode; }
       AG.thread = r.thread_id; store.set('agThread', r.thread_id);
       AG.display = [...AG.display, { role: 'user', text }]; AG.live = { role: 'assistant', parts: [] }; AG.running = true; AG.seq = 0; AG.turnCost = 0; AG.status = 'Starting'; AG.startedAt = Date.now(); AG.step = 0; AG.unseen = false;
       AG.sending = false; clear(); drawMsgs(); loadThreads(); poll();
@@ -364,7 +374,7 @@
     let body = '';
     if (AG.side === 'threads') {
       const stIcon = t => (t.running ? '<span class="spin-dot"></span>' : `<span class="ag-st-i ${(ST_LABEL[(t.last || {}).status] || ST_LABEL.done)[0]}">${{ stopped: '■', limit: '■', error: '!' }[(t.last || {}).status] || '✓'}</span>`);
-      body = `<button class="btn primary ag-new" id="ag-new">+ New research</button>` + (AG.threads.length ? AG.threads.map(t => `<div class="ag-th ${t.id === AG.thread ? 'on' : ''}" data-th="${esc(t.id)}"><div class="ag-th-t">${stIcon(t)}<span class="ag-th-tt">${esc(t.title || 'Untitled')}</span></div>${t.running ? '<div class="ag-th-h mut">Working…</div>' : (t.last || {}).headline ? `<div class="ag-th-h">${esc(t.last.headline)}</div>` : ''}<div class="ag-th-m">${esc(F.ago(t.updated))}${(t.last || {}).ideas ? ` · ${plural(t.last.ideas, 'idea')}` : ''} · $${Number(t.cost_usd || 0).toFixed(2)}<button class="ag-x" data-del="${esc(t.id)}" title="Delete conversation" aria-label="Delete conversation">✕</button></div></div>`).join('') : '<p class="mut ag-pad">No conversations yet.</p>');
+      body = `<button class="btn primary ag-new" id="ag-new">+ New research</button>` + (AG.threads.length ? AG.threads.map(t => `<div class="ag-th ${t.id === AG.thread ? 'on' : ''}" data-th="${esc(t.id)}"><div class="ag-th-t">${stIcon(t)}<span class="ag-th-tt">${t.mode === 'money' ? '<span class="pill">My money</span> ' : ''}${esc(t.title || 'Untitled')}</span></div>${t.running ? '<div class="ag-th-h mut">Working…</div>' : (t.last || {}).headline ? `<div class="ag-th-h">${esc(t.last.headline)}</div>` : ''}<div class="ag-th-m">${esc(F.ago(t.updated))}${(t.last || {}).ideas ? ` · ${plural(t.last.ideas, 'idea')}` : ''} · $${Number(t.cost_usd || 0).toFixed(2)}<button class="ag-x" data-del="${esc(t.id)}" title="Delete conversation" aria-label="Delete conversation">✕</button></div></div>`).join('') : '<p class="mut ag-pad">No conversations yet.</p>');
     } else if (AG.side === 'reports') {
       const rs = AG.reports; body = rs == null ? '<p class="mut ag-pad">Loading…</p>' : rs.length ? `<p class="note ag-pad">Full research write-ups the agent saved. Ask for a “deep-dive” to get one.</p>` + rs.map(r => `<details class="ag-mem ag-rep"><summary><span>${esc(r.title)}</span><span class="mut">${esc(String(r.date || '').slice(0, 10))}</span></summary><div class="ag-jr-m">${esc((r.symbols || []).join(', '))}</div><div class="ag-text">${mdToHtml(r.markdown, id => (AG.charts[id] ? figHtml(AG.charts[id]) : '<div class="ag-fig-wait">Chart: open the conversation that made this report</div>'))}</div><button class="btn ghost" data-repdel="${esc(r.id)}">Delete</button></details>`).join('') : '<p class="mut ag-pad">No reports yet. Ask for a deep-dive on a company or fund.</p>';
     } else if (AG.side === 'memory') {
@@ -548,6 +558,7 @@
     ['Review my calls', 'Review the research journal: how have past ideas done versus the benchmark, what did you get right or wrong, and what do you change in your process? Update your memory with the lessons.'],
   ];
 
+  const agCfgText = () => `${AG.cfg.model} · effort ${AG.cfg.effort} · memory on · web ${AG.cfg.web_search ? 'on' : 'off'} · max $${AG.cfg.max_cost_per_turn_usd} per question`;
   function renderAgent(el) {
     if (!LIVE) {
       el.innerHTML = card('Research agent', `<p>The agent runs in the live dashboard, because it needs the local server to call the Claude API with the key in <code>.env</code> (the key never goes to the browser). Run <code>python -m portfolio_dashboard serve</code> and come back to this tab.</p>`);
@@ -559,7 +570,8 @@
         <section class="ag-main card">
           <div class="ag-head"><div><div class="ag-title">Research agent</div><div class="card-s" id="ag-cfg">Connecting…</div></div><div class="card-s" id="ag-cost"></div></div>
           <div class="ag-scroll"><div class="ag-msgs" id="ag-msgs" tabindex="0" aria-label="Conversation"></div><button class="btn" id="ag-latest" hidden>↓ Latest</button></div>
-          <div class="ag-quick">${AG_PROMPTS.map(([l], i) => `<button class="btn ghost" data-q="${i}">${esc(l)}</button>`).join('')}</div>
+          <div id="ag-kind" hidden>${seg('agKind', [['', 'Research'], ['money', 'My money']], AG.start)}</div>
+          <div class="ag-quick"></div>
           <div class="ag-compose"><textarea id="ag-input" rows="2" aria-label="Message to the agent">${esc(AG.draft)}</textarea><button class="btn stop" id="ag-stop" hidden>Stop</button><button class="btn primary" id="ag-send">Send</button></div>
         </section>
       </div>`;
@@ -576,11 +588,13 @@
       AG.lastTop = mb.scrollTop;
     }, { passive: true });
     $('#ag-latest', el).addEventListener('click', () => { setFollow(true); mb.scrollTop = mb.scrollHeight; AG.lastTop = mb.scrollTop; });
-    $$('[data-q]', el).forEach(b => b.addEventListener('click', () => agSend(AG_PROMPTS[+b.dataset.q][1], AG_PROMPTS[+b.dataset.q][2])));
+    const quick = () => { const L = AG.start === 'money' ? MONEY_PROMPTS : AG_PROMPTS; $('.ag-quick', el).innerHTML = L.map(([l], i) => `<button class="btn ghost" data-q="${i}">${esc(l)}</button>`).join('');
+      $$('[data-q]', el).forEach(b => b.addEventListener('click', () => agSend(L[+b.dataset.q][1], AG.start === 'money' ? 'money' : L[+b.dataset.q][2] || ''))); };
+    quick(); bindSegs(el, { agKind: v => { AG.start = v === 'money' ? 'money' : ''; quick(); drawMsgs(); } });
     (async () => {
       try {
         AG.cfg = await agGet('/api/agent/status');
-        const c = $('#ag-cfg'); if (c) c.textContent = AG.cfg.configured ? `${AG.cfg.model} · effort ${AG.cfg.effort} · memory on · web ${AG.cfg.web_search ? 'on' : 'off'} · max $${AG.cfg.max_cost_per_turn_usd} per question` : 'ANTHROPIC_API_KEY missing in .env';
+        const c = $('#ag-cfg'); if (c) c.textContent = AG.cfg.configured ? agCfgText() : 'ANTHROPIC_API_KEY missing in .env';
         drawControls();
       } catch (e) { const c = $('#ag-cfg'); if (c) c.textContent = 'Server unavailable'; }
       loadThreads();

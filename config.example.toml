@@ -69,6 +69,8 @@ max_cost_per_turn_usd = 3.0      # the agent is told to wrap up at 80% and stopp
 max_tokens = 32000
 phone_questions_per_day = 10     # limit for questions asked from the iPhone app; 0 turns them off
 web_search = true                # web search and page reading
+bank_data = false                # let the agent see your bank accounts and, in a My money conversation, your payments (sent to Anthropic)
+joint_payments = false           # also single payments of a joint account; ask the other holder first
 
 # Force a Trading 212 ticker to a Yahoo Finance symbol when automatic matching picks the wrong listing.
 [symbols]
