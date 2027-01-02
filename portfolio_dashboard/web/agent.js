@@ -209,7 +209,7 @@
     const box = $('#ag-msgs'); if (!box) return;
     if (!$('#ag-hist', box)) { box.innerHTML = '<div id="ag-hist"></div><div id="ag-live"></div>'; AG.histKey = null; }
     const hist = $('#ag-hist', box), live = $('#ag-live', box), top = box.scrollTop;
-    const key = `${AG.thread}|${AG.display.length}|${AG.running}`;
+    const key = `${AG.thread}|${AG.display.length}|${AG.running}|${AG.start}`;
     if (AG.histKey !== key || AG.histRef !== AG.display) {
       AG.histKey = key; AG.histRef = AG.display;
       hist.innerHTML = AG.display.map(it => itemHtml(it, false)).join('') || (AG.live ? '' : AG.start === 'money' ? '<div class="ag-empty"><div class="ag-empty-t">Your money analyst</div><p>Goes through your accounts and payments: what comes in, where it goes, which costs return and what you can invest.</p></div>' : `<div class="ag-empty"><div class="ag-empty-t">Your research analyst</div><p>Combines your quant framework with fundamentals and the web, remembers what you tell it, and logs every idea so it can grade itself later. It reads; it never trades.</p></div>`);
